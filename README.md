@@ -27,6 +27,14 @@ tracking cookies.
   route plus **Balanced** and **Fastest** alternatives, colour-coded by segment, a **helmet notice**
   when a route uses roads, and **bridge/underpass markers** where the path crosses a canal or river
   or dips under a road.
+- **Multiple stops** — add up to 8 stops between your start and destination, search or tap the map
+  to place them, drag their numbered pins, and use the arrows to change their order. Swapping the
+  start and destination reverses the whole itinerary. Navigation keeps unvisited stops when rerouting.
+- **Google Maps & Street View** — the **Google Maps ↗** button opens links for your selected route,
+  including every stop and points along its path. Longer routes are split into sections to respect
+  Google's mobile waypoint limit. Google calculates its own paths and may choose a different line;
+  Street View previews use coordinates directly from the Cycling Buddy route (where imagery exists).
+  Opening a link sends its route points to Google and requires internet. GPX keeps the full route line.
 - **Weather & air quality** — live NEA 2-hour rain forecast (an island rain-zone map plus a heads-up
   along your route), and the current **temperature, UV index and PM2.5** for where you are.
 - **Record** — trace a ride with live distance/time/speed, export **GPX**.

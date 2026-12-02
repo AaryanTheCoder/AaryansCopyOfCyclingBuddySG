@@ -31,6 +31,7 @@ let user=null, nearest=null, locActive=false, pendingStartLoc=false;
 let routeMode=false, graphReady=false, graphLoading=null;
 let routeStart=null, routeEnd=null, routeResult=null, mkStart=null, mkEnd=null;
 let routeOptions=null, routeSel='best', routeEndName=null, routeEndRef=null, altsOpen=false;
+let routeStops=[], activeRouteStop=null, nextStopId=0, routeRevision=0, navStopIndex=0;
 let recording=false, track=[], recDist=0, recStart=0, recStartEpoch=0, recTimer=null, lastPt=null;
 let pendingUpdateWorker=null, renderPendingUpdate=null;
 // compass / heading-follow ("face direction") mode
@@ -78,9 +79,8 @@ map.on('load', () => { mapLoaded=true; tryFit(); resumeRec(); });
 
 // tap-to-identify — prefer a park connector, fall back to a cycling path (handlers re-apply after a theme switch)
 function onMapClick(e){
-  // While planning, a tap sets a point only while one is still needed; once both ends
-  // exist the tap falls through to feature inspection, so a stray tap never wipes the route.
-  if(routeMode && (!routeStart || !routeEnd)){ handleRouteClick([e.lngLat.lng, e.lngLat.lat]); return; }
+  // Fill missing points or the selected stop; other taps inspect map features.
+  if(routeMode && (!routeStart || !routeEnd || activeRouteStop!==null || routeStops.some(s=>!s.ll))){ handleRouteClick([e.lngLat.lng, e.lngLat.lat]); return; }
   // a closure alert outranks everything — it's the most important thing to surface if tapped
   const closeLayers=['closed-marker','risk-glow'].filter(id=>map.getLayer(id));
   const closeHit = closeLayers.length ? map.queryRenderedFeatures(e.point,{layers:closeLayers})[0] : null;
@@ -1334,18 +1334,73 @@ function exitRoute(){
 function rtHint(t){ const el=$('rtHint'); el.textContent=t||''; el.hidden=!t; setDockH(); }
 function setFromLabel(t){ const el=$('rtFromSearch'); if(el) el.value=t||''; }
 function updateGpsStatus(){ const b=$('rtLocBtn'); if(b) b.classList.toggle('live', dotShowing()); }
-// From and To are harmonised: each accepts search + a map tap; From additionally offers ⌖ current
-// location. We guide start-then-destination — the unset field glows, and To dims until start is set.
+// Highlight missing points and the stop currently being edited.
 function updateFieldStates(){
   const f=$('rtFromRow'), t=$('rtToRow');
   if(f) f.classList.toggle('glow', !routeStart && !routeResult);
   if(t){ t.classList.toggle('glow', !!routeStart && !routeEnd && !routeResult); t.classList.toggle('await', !routeStart && !routeEnd && !routeResult); }
+  for(const s of routeStops){
+    const row=$('rtStopRow'+s.id);
+    if(row){ row.classList.toggle('active', activeRouteStop===s.id); row.classList.toggle('glow', !s.ll); }
+  }
+}
+
+// A stop keeps its own ID when moved, so its search results and marker stay together.
+function renderStops(){
+  const box=$('rtStops'); box.textContent='';
+  routeStops.forEach((s,i)=>{
+    const item=document.createElement('div');
+    item.innerHTML=`<div class="rt-row" id="rtStopRow${s.id}"><span class="rt-stop-number" aria-hidden="true">${i+1}</span><input id="rtStopInput${s.id}" class="rt-input" type="search" autocomplete="off" placeholder="Stop ${i+1}" aria-label="Stop ${i+1}: search or tap the map"></div><div id="rtStopResults${s.id}" class="rt-results" hidden></div><div class="rt-stop-controls"><button type="button" aria-label="Move stop ${i+1} up" ${i===0?'disabled':''}>↑</button><button type="button" aria-label="Move stop ${i+1} down" ${i===routeStops.length-1?'disabled':''}>↓</button><button type="button" aria-label="Remove stop ${i+1}">Remove</button></div>`;
+    box.appendChild(item);
+    const input=$('rtStopInput'+s.id), results=$('rtStopResults'+s.id);
+    input.value=s.name||'';
+    input.addEventListener('focus',()=>{ activeRouteStop=s.id; updateFieldStates(); rtHint('Search for stop '+(i+1)+' or tap the map.'); });
+    input.addEventListener('input',()=>{
+      s.name=input.value; s.ll=null; if(s.marker){ s.marker.remove(); s.marker=null; }
+      activeRouteStop=s.id; invalidateRoute(); runSearch(input.id,results.id);
+    });
+    results.addEventListener('click',e=>{
+      const b=e.target.closest('.rt-result'), p=b&&(results._hits||[])[+b.dataset.i];
+      if(p) setRouteStop(s,[p.lng,p.lat],p.name);
+    });
+    const buttons=item.querySelectorAll('.rt-stop-controls button');
+    const move=delta=>{
+      [routeStops[i],routeStops[i+delta]]=[routeStops[i+delta],routeStops[i]];
+      activeRouteStop=null; renderStops(); computeRoute();
+    };
+    buttons[0].addEventListener('click',()=>move(-1));
+    buttons[1].addEventListener('click',()=>move(1));
+    buttons[2].addEventListener('click',()=>{
+      if(s.marker) s.marker.remove(); routeStops.splice(i,1); activeRouteStop=null;
+      renderStops(); computeRoute(); $('rtAddStopBtn').focus();
+    });
+    if(s.marker){
+      const el=s.marker.getElement(); el.setAttribute('aria-label','Route stop '+(i+1)+' marker — drag to move');
+      let number=el.querySelector('.rt-stop-marker');
+      if(!number){ number=document.createElement('span'); number.className='rt-stop-marker'; number.setAttribute('aria-hidden','true'); el.appendChild(number); }
+      number.textContent=i+1;
+    }
+  });
+  $('rtAddStopBtn').disabled=routeStops.length>=8;
+  updateFieldStates(); setDockH();
+}
+function setRouteStop(s,ll,name){
+  s.ll=ll; s.name=name; activeRouteStop=null;
+  if(s.marker) s.marker.remove();
+  s.marker=new maplibregl.Marker({color:'#3478C7',draggable:true}).setLngLat(ll).addTo(map);
+  s.marker.getElement().setAttribute('role','img');
+  s.marker.on('dragend',()=>{ const p=s.marker.getLngLat(); setRouteStop(s,[p.lng,p.lat],'Dropped pin'); });
+  renderStops(); computeRoute();
+}
+function invalidateRoute(){
+  routeRevision++; if(navActive) stopNav(); navStopIndex=0;
+  routeResult=null; routeOptions=null; hideOptions(); refreshRouteSource(); updateFieldStates(); updateRtControls();
 }
 function updateMapHint(){
-  // step guidance now lives in the glowing field + the #rtScope method line; keep this box out of the way
+  // Guidance lives in the fields and scope line.
   const h=$('rtMapHint'); if(h) h.hidden=true;
 }
-function hideOptions(){ for(const id of ['rtOptions','rtDirs','rtNotice','rtWx','rtActionBar','rtMenu']){ const e=$(id); if(e)e.hidden=true; } clearCrossMarkers(); $('rtMoreBtn').setAttribute('aria-expanded','false'); setDockH(); }
+function hideOptions(){ for(const id of ['rtOptions','rtDirs','rtNotice','rtWx','rtActionBar','rtMenu','rtGooglePanel']){ const e=$(id); if(e)e.hidden=true; } clearCrossMarkers(); $('rtMoreBtn').setAttribute('aria-expanded','false'); $('rtGoogleBtn').setAttribute('aria-expanded','false'); setDockH(); }
 function resetRoutePanel(){ hideOptions(); routeOptions=null; routeEndName=null; const ts=$('rtSearch'); if(ts) ts.value=''; if(!routeStart) setFromLabel(''); hideResults('rtFromResults'); hideResults('rtResults'); renderChips(); updateMapHint(); rtHint(''); updateFieldStates(); updateRtControls(); }
 function hideResults(id){ const b=$(id); if(b){ b.hidden=true; b.textContent=''; b._hits=null; } }
 function setPoint(which,ll){
@@ -1362,20 +1417,28 @@ function onEndpointDragged(which,ll){
   updateFieldStates(); updateRtControls();
   if(routeStart && routeEnd) computeRoute();   // both ends set → recompute in place
 }
-function clearRoutePoints(){ if(mkStart){mkStart.remove();mkStart=null;} if(mkEnd){mkEnd.remove();mkEnd=null;} routeStart=null; routeEnd=null; }
-function handleRouteClick(ll){   // map taps fill start first, then destination — enforcing the start→destination order
+function clearRoutePoints(){
+  routeRevision++; pendingStartLoc=false;
+  if(mkStart){mkStart.remove();mkStart=null;} if(mkEnd){mkEnd.remove();mkEnd=null;}
+  routeStops.forEach(s=>{ if(s.marker) s.marker.remove(); });
+  routeStops=[]; activeRouteStop=null; navStopIndex=0; routeStart=null; routeEnd=null; renderStops();
+}
+function handleRouteClick(ll){
+  const stop=routeStops.find(s=>s.id===activeRouteStop)||routeStops.find(s=>!s.ll);
+  if(stop && (activeRouteStop!==null || routeStart)){ setRouteStop(stop,ll,'Dropped pin'); return; }
   if(!routeStart){ setPoint('start',ll); setFromLabel('Dropped pin'); hideResults('rtFromResults'); updateFieldStates(); updateMapHint(); updateRtControls(); }
-  else if(!routeEnd){ routeEndName='Dropped pin'; routeEndRef=null; setPoint('end',ll); hideResults('rtResults'); updateFieldStates(); computeRoute(); }
+  else if(!routeEnd){ routeEndName='Dropped pin'; routeEndRef=null; $('rtSearch').value='Dropped pin'; setPoint('end',ll); hideResults('rtResults'); updateFieldStates(); computeRoute(); }
 }
 function computeRoute(){
-  if(!routeStart||!routeEnd) return;
+  invalidateRoute();
+  if(!routeStart||!routeEnd||routeStops.some(s=>!s.ll)){ if(routeStops.some(s=>!s.ll)) rtHint('Choose each stop to finish planning your route.'); return; }
+  const revision=routeRevision;
   ensureGraph().then(ok=>{
-    if(!ok) return;
-    const list=Router.routeThree(routeStart,routeEnd);
+    if(!ok || revision!==routeRevision || !routeMode) return;
+    const list=Router.routeThree(routeStart,routeEnd,routeStops.map(s=>s.ll));
     if(!list){
       routeOptions=null; routeResult=null;
-      const sN=Router.nearestNode(routeStart), eN=Router.nearestNode(routeEnd);
-      const tooFar = !sN || !eN || sN.dist>Router.MAX_SNAP || eN.dist>Router.MAX_SNAP;
+      const tooFar = [routeStart,...routeStops.map(s=>s.ll),routeEnd].some(ll=>{ const n=Router.nearestNode(ll); return !n || n.dist>Router.MAX_SNAP; });
       toast(tooFar ? 'No cycling path near there — tap closer to a route' : 'No route found between those points');
       hideOptions(); refreshRouteSource(); updateRtControls(); return;
     }
@@ -1421,6 +1484,7 @@ function renderRoutes(list){
 }
 function selectRoute(k, fit){
   const o=optByKey(k)||(routeOptions&&routeOptions[0]); if(!o) return;
+  if(navActive) stopNav();
   routeSel=o.key; routeResult=o.route;
   const box=$('rtOptions'), rec=box.querySelector('.rt-rec');
   if(rec) rec.classList.toggle('sel', rec.dataset.k===o.key);
@@ -1428,6 +1492,7 @@ function selectRoute(k, fit){
   refreshRouteSource(); renderDirs(routeResult.directions);
   $('rtNotice').hidden = !routeResult.hasCarWay;
   updateRouteWx(); renderRouteCrossings(); updateRtControls(); updatePeek();
+  if(!$('rtGooglePanel').hidden) renderGoogleExport();
   if(fit){ const b=new maplibregl.LngLatBounds(); routeResult.coords.forEach(c=>b.extend(c)); map.fitBounds(b,{padding:{top:110,bottom:300,left:50,right:50}}); }
 }
 const DIR_ICONS={
@@ -1453,9 +1518,10 @@ function renderDirs(dirs){
 }
 function updateRtControls(){
   $('rtActionBar').hidden = !routeResult;
-  $('rtClrBtn').hidden = !(routeStart||routeEnd);
+  $('rtClrBtn').hidden = !(routeStart||routeEnd||routeStops.length);
   $('rtSwapBtn').hidden = !(routeStart&&routeEnd);
   if(!routeResult) closeMenu();
+  if(!routeResult){ $('rtGooglePanel').hidden=true; $('rtGoogleBtn').setAttribute('aria-expanded','false'); }
   setDockH();   // control set changed → keep FABs/peek synced
 }
 function closeMenu(){ const m=$('rtMenu'); if(m) m.hidden=true; const b=$('rtMoreBtn'); if(b) b.setAttribute('aria-expanded','false'); }
@@ -1537,8 +1603,12 @@ function liveGuidance(){
   const proj=projectOnRoute([user.lng,user.lat], coords);
   if(proj.dist>45){ if(++offRouteCount>=3){ offRouteCount=0; navReroute(); } else setNavBanner('Off route','head back to the highlighted line'); return; }
   offRouteCount=0;
+  const stop=routeStops[navStopIndex], stopNode=stop&&Router.nearestNode(stop.ll);
+  if(stopNode && haversine(user.lat,user.lng,stopNode.co[1],stopNode.co[0])<30){
+    navStopIndex++; toast('Reached stop '+navStopIndex+' — '+stop.name);
+  }
   const end=coords[coords.length-1], dEnd=haversine(user.lat,user.lng,end[1],end[0]);
-  if(dEnd<30){ setNavBanner('You’ve arrived 🎉',''); navActive=false; const b=$('rtGoBtn'); if(b) b.innerHTML=GO_HTML; return; }
+  if(dEnd<30 && navStopIndex>=routeStops.length){ stopNav(); setNavBanner('You’ve arrived 🎉',''); return; }
   announceCrossing(proj);   // heads-up when a bridge/underpass is coming up ahead on this route
   const nt=nextTurn(coords, proj);
   if(nt && nt.dist<dEnd+50) setNavBanner(nt.text,'in '+Math.round(nt.dist)+' m');
@@ -1546,12 +1616,16 @@ function liveGuidance(){
 }
 function navReroute(){
   if(!routeEnd || !user) return;
+  const revision=routeRevision;
   toast('Off route — rerouting');
-  ensureGraph().then(ok=>{ if(!ok) return;
-    const list=Router.routeThree([user.lng,user.lat], routeEnd); if(!list) return;
-    routeStart=[user.lng,user.lat]; routeOptions=list;
+  ensureGraph().then(ok=>{ if(!ok || !navActive || revision!==routeRevision) return;
+    const list=Router.routeThree([user.lng,user.lat], routeEnd,routeStops.slice(navStopIndex).map(s=>s.ll)); if(!list) return;
+    for(const o of list){ let number=navStopIndex; for(const d of o.route.directions) if(d.text.startsWith('Arrive at stop ')) d.text='Arrive at stop '+(++number); }
+    setPoint('start',[user.lng,user.lat]); setFromLabel('Current location'); routeOptions=list; renderRoutes(list);
     const o=list.find(x=>x.key===routeSel)||list[0]; routeSel=o.key; routeResult=o.route;
-    refreshRouteSource(); renderDirs(routeResult.directions); updateRtControls(); setNavArrows(navStage===2);
+    refreshRouteSource(); renderDirs(routeResult.directions); updateRouteWx(); renderRouteCrossings(); updateRtControls(); setNavArrows(navStage===2);
+    $('rtNotice').hidden=!routeResult.hasCarWay;
+    if(!$('rtGooglePanel').hidden) renderGoogleExport();
   });
 }
 const GO_HTML=$('rtGoBtn').innerHTML;
@@ -1567,8 +1641,7 @@ function startNav(){
 }
 function stopNav(){ navActive=false; updateFabStack(); updateCrossVisibility(); if(headingMode) exitHeading(true); const b=$('rtGoBtn'); if(b) b.innerHTML=GO_HTML; const el=$('navBanner'); if(el) el.hidden=true; if(routeMode) setDock(false); }
 $('rtGoBtn').addEventListener('click', ()=> navActive?stopNav():startNav());
-// One search over the offline indexes — parks, MRT/LRT stations and 6-digit postcodes — shared by
-// the From and To fields. Scope is stated in the UI (#rtScope) so nothing feels silently missing.
+// Shared offline search for endpoints and stops.
 const KIND_LABEL={park:'Park', mrt:'MRT', lrt:'LRT', postcode:'Postcode'};
 function searchHits(raw){
   const pc=raw.replace(/\s+/g,'');
@@ -1596,17 +1669,24 @@ function renderResults(box, res, raw){
   box.hidden=false;
 }
 function runSearch(inputId, resultsId){
+  if(!$(inputId) || !$(resultsId)) return;
   const raw=$(inputId).value.trim(), pc=raw.replace(/\s+/g,''), res=searchHits(raw);
   renderResults($(resultsId), res, raw);
-  if(res.loading) loadPostcodes().then(()=>{ if($(inputId).value.trim().replace(/\s+/g,'')===pc) runSearch(inputId,resultsId); });
+  if(res.loading) loadPostcodes().then(()=>{ if($(inputId) && $(inputId).value.trim().replace(/\s+/g,'')===pc) runSearch(inputId,resultsId); });
 }
 function pickHit(resultsId, which, i){
   const p=($(resultsId)._hits||[])[i]; if(!p) return;
   if(which==='start') setStartFromSearch(p);
   else routeToDestination([p.lng,p.lat], p.name, {rk:p.rk, rv:p.rv});
 }
-$('rtSearch').addEventListener('input', ()=>runSearch('rtSearch','rtResults'));
-$('rtFromSearch').addEventListener('input', ()=>runSearch('rtFromSearch','rtFromResults'));
+for(const [id,results,which] of [['rtSearch','rtResults','end'],['rtFromSearch','rtFromResults','start']]){
+  $(id).addEventListener('focus',()=>{ activeRouteStop=null; updateFieldStates(); });
+  $(id).addEventListener('input',()=>{
+    if(which==='start'){ routeStart=null; if(mkStart){ mkStart.remove(); mkStart=null; } }
+    else { routeEnd=null; routeEndName=null; routeEndRef=null; if(mkEnd){ mkEnd.remove(); mkEnd=null; } }
+    invalidateRoute(); runSearch(id,results);
+  });
+}
 $('rtResults').addEventListener('click', e=>{ const b=e.target.closest('.rt-result'); if(b) pickHit('rtResults','end',+b.dataset.i); });
 $('rtFromResults').addEventListener('click', e=>{ const b=e.target.closest('.rt-result'); if(b) pickHit('rtFromResults','start',+b.dataset.i); });
 $('rtChips').addEventListener('click', e=>{
@@ -1616,6 +1696,11 @@ $('rtChips').addEventListener('click', e=>{
 $('planRideBtn').addEventListener('click', enterRoute);            // the route planner now opens from the dock CTA
 $('recLink').addEventListener('click', ()=>{ if(!recording) startRec(); });  // free-ride recording, without planning a route
 $('routeClose').addEventListener('click', exitRoute);
+$('rtAddStopBtn').addEventListener('click',()=>{
+  if(routeStops.length>=8) return;
+  const s={id:nextStopId++,ll:null,name:'',marker:null}; routeStops.push(s);
+  invalidateRoute(); renderStops(); $('rtStopInput'+s.id).focus();
+});
 function useCurrentAsStart(){
   if(!user) return;
   setPoint('start',[user.lng,user.lat]); setFromLabel('Current location'); hideResults('rtFromResults');
@@ -1631,7 +1716,7 @@ $('rtLocBtn').addEventListener('click', ()=>{                    // ⌖ — use 
 $('rtSwapBtn').addEventListener('click', ()=>{
   if(!routeStart||!routeEnd) return;
   const a=routeStart, b=routeEnd, endName=routeEndName, endRef=routeEndRef, fromVal=$('rtFromSearch').value;
-  clearRoutePoints(); setPoint('start',b); setPoint('end',a);
+  setPoint('start',b); setPoint('end',a); routeStops.reverse(); activeRouteStop=null; renderStops();
   setFromLabel(endName||'Dropped pin'); $('rtSearch').value=fromVal||'';
   routeEndName=fromVal||'Start point'; routeEndRef=endRef&&endRef.name===fromVal?endRef:null; // keep the ref only if it still names the destination
   updateFieldStates(); computeRoute();
@@ -1642,6 +1727,50 @@ $('rtSaveBtn').addEventListener('click', ()=>{
   savePlace(routeEndRef); closeMenu(); toast('Destination saved'); renderChips();
 });
 $('rtClrBtn').addEventListener('click', ()=>{ stopNav(); clearRoutePoints(); setFromLabel(''); $('rtSearch').value=''; routeResult=null; routeOptions=null; routeEndName=null; routeEndRef=null; refreshRouteSource(); hideOptions(); hideResults('rtFromResults'); hideResults('rtResults'); renderChips(); updateMapHint(); rtHint(''); updateFieldStates(); updateRtControls(); });
+
+// Google cannot import our line geometry. Include every stop and points about 750 m apart
+// on the selected line, split into sections with at most 3 waypoints for mobile browsers.
+function googleRouteSamples(result){
+  const coords=result.coords, required=new Set((result.stops||[]).map(s=>s.coordIndex));
+  const samples=[]; let distance=0, since=0;
+  coords.forEach((c,i)=>{
+    const step=i?haversine(coords[i-1][1],coords[i-1][0],c[1],c[0]):0;
+    distance+=step; since+=step;
+    if(i===0 || i===coords.length-1 || required.has(i) || since>=750){ samples.push({coord:c,index:i,distance}); since=0; }
+  });
+  return samples;
+}
+function renderGoogleExport(){
+  if(!routeResult) return;
+  const samples=googleRouteSamples(routeResult), links=$('rtGoogleLinks'), street=$('rtStreetLinks');
+  links.textContent=''; street.textContent='';
+  const latLng=c=>c[1].toFixed(6)+','+c[0].toFixed(6);
+  function link(box,text,url){
+    const a=document.createElement('a'); a.textContent=text+' ↗'; a.href=url;
+    a.target='_blank'; a.rel='noopener noreferrer'; box.appendChild(a);
+  }
+  const overview=$('rtGoogleOverview'); overview.textContent='';
+  const itinerary=[routeResult.coords[0],...(routeResult.stops||[]).map(s=>s.coord),routeResult.coords.at(-1)];
+  for(const [box,coords,title] of [[overview,itinerary,'Full itinerary'],[links,samples.map(s=>s.coord),'Route preview']]){
+    const sections=Math.max(1,Math.ceil((coords.length-1)/4));
+    for(let i=0;i<sections;i++){
+      const points=coords.slice(i*4,i*4+5).map(latLng);
+      const params=new URLSearchParams({api:'1',origin:points[0],destination:points.at(-1),travelmode:'bicycling'});
+      if(points.length>2) params.set('waypoints',points.slice(1,-1).join('|'));
+      link(box,title+(sections>1?' · section '+(i+1)+' of '+sections:''),'https://www.google.com/maps/dir/?'+params);
+    }
+  }
+  samples.forEach((s,i)=>{
+    const next=routeResult.coords[Math.min(s.index+1,routeResult.coords.length-1)];
+    const params=new URLSearchParams({api:'1',map_action:'pano',viewpoint:latLng(s.coord),heading:String(Math.round(bearingDeg(s.coord,next)))});
+    link(street,(i===0?'Start':i===samples.length-1?'Destination':fmtDist(s.distance)+' along route')+' · Street View','https://www.google.com/maps/@?'+params);
+  });
+}
+$('rtGoogleBtn').addEventListener('click',()=>{
+  const panel=$('rtGooglePanel'); panel.hidden=!panel.hidden;
+  $('rtGoogleBtn').setAttribute('aria-expanded',String(!panel.hidden));
+  if(!panel.hidden) renderGoogleExport(); setDockH();
+});
 $('rtGpxBtn').addEventListener('click', ()=>{
   if(!routeResult) return;
   try{

@@ -1,6 +1,150 @@
 import { expect, test } from '@playwright/test';
 import { openArtifact, TEST_STYLE } from '../helpers/app-fixture.mjs';
 
+async function planWithStops(page, count = 2) {
+  await page.getByRole('button', { name: 'Plan a ride', exact: true }).click();
+  await page.evaluate(() => { handleRouteClick([103.7859, 1.4370]); handleRouteClick([103.9040, 1.4043]); });
+  await expect.poll(() => page.evaluate(() => Boolean(routeResult))).toBe(true);
+  const stops = await page.evaluate(count => Array.from({ length: count }, (_, i) =>
+    Router.nearestNode(routeResult.coords[Math.floor(routeResult.coords.length * (i + 1) / (count + 1))]).co), count);
+  for (const ll of stops) {
+    await page.getByRole('button', { name: '+ Add stop', exact: true }).click();
+    await expect(page.locator('#rtActionBar')).toBeHidden();
+    await page.evaluate(ll => onMapClick({ lngLat: { lng: ll[0], lat: ll[1] }, point: map.project(ll) }), ll);
+    await expect.poll(() => page.evaluate(() => Boolean(routeResult))).toBe(true);
+  }
+  return stops;
+}
+
+test('multiple stops support searching, dragging, reordering, reversing and clearing', async ({ page }) => {
+  const errors = await openArtifact(page);
+  const stops = await planWithStops(page);
+  expect(await page.evaluate(() => routeResult.stops.map(s => s.coord))).toEqual(stops);
+  await expect(page.locator('#rtDirs')).toContainText('Arrive at stop 2');
+
+  await page.getByRole('button', { name: 'Move stop 2 up', exact: true }).click();
+  await expect.poll(() => page.evaluate(() => routeResult?.stops.map(s => s.coord))).toEqual([...stops].reverse());
+  await page.getByRole('button', { name: 'Swap start and destination', exact: true }).click();
+  await expect.poll(() => page.evaluate(() => routeResult?.stops.map(s => s.coord))).toEqual(stops);
+
+  // Search uses the same picker as endpoints. Use a known routable graph point for this place.
+  await page.waitForFunction(() => POI.length > 50);
+  await page.evaluate(ll => POI.push({ name: 'Test rest stop', lng: ll[0], lat: ll[1], kind: 'park' }), stops[0]);
+  await page.getByRole('searchbox', { name: 'Stop 1:', exact: false }).fill('Test rest');
+  await expect(page.locator('#rtActionBar')).toBeHidden();
+  await page.locator('#rtStops .rt-result').filter({ hasText: 'Test rest stop' }).click();
+  await expect.poll(() => page.evaluate(() => Boolean(routeResult))).toBe(true);
+  await expect(page.getByRole('searchbox', { name: 'Stop 1:', exact: false })).toHaveValue('Test rest stop');
+  await page.evaluate(ll => { const m = routeStops[0].marker; m.setLngLat(ll); m.fire('dragend'); }, stops[1]);
+  await expect.poll(() => page.evaluate(() => routeResult?.stops[0].coord)).toEqual(stops[1]);
+
+  await page.getByRole('button', { name: 'Remove stop 1', exact: true }).click();
+  await expect(page.locator('#rtStops input')).toHaveCount(1);
+  await expect.poll(() => page.evaluate(() => routeResult?.stops.length)).toBe(1);
+  await page.getByRole('button', { name: 'Clear route', exact: true }).click();
+  await expect(page.locator('#rtStops input')).toHaveCount(0);
+  expect(await page.evaluate(() => ({ stops: routeStops.length, result: routeResult }))).toEqual({ stops: 0, result: null });
+  await expect(page.locator('[aria-label^="Route stop "]')).toHaveCount(0);
+  expect(errors).toEqual([]);
+});
+
+test('Google Maps sections preserve selected-route points and all stops within mobile link limits', async ({ page }) => {
+  const errors = await openArtifact(page);
+  await planWithStops(page, 4);
+  await page.getByRole('button', { name: 'Google Maps ↗', exact: true }).click();
+  await expect(page.locator('#rtGooglePanel')).toBeVisible();
+  await expect(page.locator('#rtGooglePanel')).toContainText('Google calculates its own paths');
+  const exported = await page.evaluate(() => {
+    const ll = c => c[1].toFixed(6) + ',' + c[0].toFixed(6);
+    return {
+      urls: [...document.querySelectorAll('#rtGoogleLinks a')].map(a => a.href),
+      overview: [...document.querySelectorAll('#rtGoogleOverview a')].map(a => a.href),
+      samples: googleRouteSamples(routeResult).map(s => ll(s.coord)),
+      stops: routeResult.stops.map(s => ll(s.coord)),
+      street: [...document.querySelectorAll('#rtStreetLinks a')].map(a => a.href)
+    };
+  });
+  expect(exported.urls.length).toBeGreaterThan(1);
+  const points = [];
+  exported.urls.forEach((href, i) => {
+    const url = new URL(href), p = url.searchParams;
+    expect(url.origin).toBe('https://www.google.com');
+    expect(p.get('api')).toBe('1');
+    expect(p.get('travelmode')).toBe('bicycling');
+    const via = p.get('waypoints')?.split('|') || [];
+    expect(via.length).toBeLessThanOrEqual(3);
+    expect(href.length).toBeLessThanOrEqual(2048);
+    const section = [p.get('origin'), ...via, p.get('destination')];
+    if (i) expect(section[0]).toBe(points.at(-1));
+    points.push(...section.slice(i ? 1 : 0));
+  });
+  expect(points).toEqual(exported.samples);
+  for (const stop of exported.stops) expect(points).toContain(stop);
+  const overviewPoints = exported.overview.flatMap((href, i) => {
+    const p = new URL(href).searchParams;
+    const via = p.get('waypoints')?.split('|') || [];
+    expect(via.length).toBeLessThanOrEqual(3);
+    return [p.get('origin'), ...via, p.get('destination')].slice(i ? 1 : 0);
+  });
+  expect(overviewPoints.slice(1, -1)).toEqual(exported.stops);
+  expect(exported.street.map(href => new URL(href).searchParams.get('viewpoint'))).toEqual(exported.samples);
+  await expect(page.locator('#rtGoogleLinks a').first()).toHaveAttribute('rel', 'noopener noreferrer');
+  await page.locator('#rtGooglePanel summary').click();
+  await expect(page.locator('#rtStreetLinks a').first()).toBeVisible();
+  await page.getByRole('button', { name: '+ Add stop', exact: true }).click();
+  await expect(page.locator('#rtGooglePanel')).toBeHidden();
+  expect(errors).toEqual([]);
+});
+
+test('navigation reroutes through unvisited stops and resumes its stop progress', async ({ page }) => {
+  const errors = await openArtifact(page);
+  const stops = await planWithStops(page);
+  await page.evaluate(() => {
+    const c = routeResult.stops[0].coord;
+    user = { lng: c[0], lat: c[1], acc: 5 }; navActive = true; liveGuidance();
+  });
+  expect(await page.evaluate(() => navStopIndex)).toBe(1);
+  await page.evaluate(() => { user = { lng: 103.7859, lat: 1.4370, acc: 5 }; navReroute(); });
+  await expect.poll(() => page.evaluate(() => routeResult?.stops.map(s => s.coord))).toEqual([stops[1]]);
+  await expect(page.locator('#rtDirs')).toContainText('Arrive at stop 2');
+  await page.evaluate(() => selectRoute(routeSel, false));
+  await page.evaluate(() => {
+    stopNav(); user = null; geo.trigger = () => {}; startOrientation = () => {};
+    requestOrientation = () => Promise.resolve(false); startNav();
+  });
+  expect(await page.evaluate(() => navStopIndex)).toBe(1);
+  await page.evaluate(() => stopNav());
+  expect(errors).toEqual([]);
+});
+
+test('an unreachable stop clears an old route and removing it restores planning', async ({ page }) => {
+  const errors = await openArtifact(page);
+  await planWithStops(page, 1);
+  await page.getByRole('button', { name: '+ Add stop', exact: true }).click();
+  await page.evaluate(() => handleRouteClick([104.60, 1.20]));
+  await expect(page.locator('#toast')).toContainText('No cycling path near there');
+  await expect(page.locator('#rtActionBar')).toBeHidden();
+  expect(await page.evaluate(() => routeResult)).toBeNull();
+  await page.getByRole('button', { name: 'Remove stop 2', exact: true }).click();
+  await expect.poll(() => page.evaluate(() => Boolean(routeResult))).toBe(true);
+  expect(errors).toEqual([]);
+});
+
+test('clearing while the graph loads prevents an old plan from returning', async ({ page }) => {
+  const errors = await openArtifact(page);
+  let release;
+  const gate = new Promise(resolve => { release = resolve; });
+  await page.route('**/data/graph.json', async route => { await gate; await route.continue(); });
+  await page.getByRole('button', { name: 'Plan a ride', exact: true }).click();
+  await page.evaluate(() => { handleRouteClick([103.7859, 1.4370]); handleRouteClick([103.9040, 1.4043]); });
+  await page.getByRole('button', { name: 'Clear route', exact: true }).click();
+  release();
+  await page.waitForFunction(() => graphReady);
+  expect(await page.evaluate(() => routeResult)).toBeNull();
+  await expect(page.locator('#rtActionBar')).toBeHidden();
+  expect(errors).toEqual([]);
+});
+
 // The feedback page is a separate document; set up the same deterministic basemap and open it.
 async function openFeedback(page) {
   const errors = [];

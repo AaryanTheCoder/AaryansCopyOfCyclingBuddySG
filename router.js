@@ -137,12 +137,44 @@
     return {max:mx, balanced:bal};
   }
 
-  // Three labelled options for the planner, deduped when they coincide. best = maximum cycling-path
-  // coverage (the recommendation); fastest = most direct; balanced = short but still mostly on paths.
-  function routeThree(start,end){
+  // Solve each part in order, then join them into one route. Distances are added;
+  // percentages are calculated from the totals, so a short part cannot outweigh a long one.
+  function routeThrough(points,opts){
+    if(!Array.isArray(points) || points.length<2) return null;
+    const parts=[];
+    for(let i=1;i<points.length;i++){
+      const part=route(points[i-1],points[i],opts);
+      if(!part) return null; // never silently skip an unreachable stop
+      parts.push(part);
+    }
+    const result={coords:[],legs:[],directions:[],stops:[],ok:true};
+    const totals=['meters','pcnMeters','cyclingMeters','roadMeters','footMeters','quietRoadMeters','busyRoadMeters'];
+    for(const key of totals) result[key]=0;
+    parts.forEach((part,i)=>{
+      result.coords.push(...part.coords.slice(i?1:0));
+      result.legs.push(...part.legs);
+      for(const key of totals) result[key]+=part[key];
+      const dirs=part.directions.map(d=>({...d}));
+      if(i<parts.length-1){
+        const arrival={type:'arrive',text:'Arrive at stop '+(i+1),meters:0};
+        if(dirs.length) dirs[dirs.length-1]=arrival; else dirs.push(arrival);
+        result.stops.push({coordIndex:result.coords.length-1,coord:part.snapEnd.co});
+      }
+      result.directions.push(...dirs);
+    });
+    result.cyclingPct=result.meters?result.cyclingMeters/result.meters:0;
+    result.hasCarWay=result.roadMeters>0;
+    result.snapStart=parts[0].snapStart;
+    result.snapEnd=parts[parts.length-1].snapEnd;
+    return result;
+  }
+
+  // Best coverage, balanced and fastest options, deduped when they coincide.
+  function routeThree(start,end,stops=[]){
+    const solve=m=>stops.length?routeThrough([start,...stops,end],{ncm:m}):route(start,end,{ncm:m});
     const mults=[0.4,0.7,1,1.6,2.6,4,7,12], cands=[];
-    for(const m of mults){ const r=route(start,end,{ncm:m}); if(r&&r.meters>0){ r.cyclingPct=r.cyclingMeters/r.meters; cands.push(r); } }
-    if(!cands.length){ const r=route(start,end); return r?[{key:'best',label:'Best coverage',route:r}]:null; }
+    for(const m of mults){ const r=solve(m); if(r&&r.meters>0){ r.cyclingPct=r.cyclingMeters/r.meters; cands.push(r); } }
+    if(!cands.length){ const r=solve(1); return r?[{key:'best',label:'Best coverage',route:r}]:null; }
     const best=cands.reduce((a,c)=> (c.cyclingPct>a.cyclingPct+1e-4 || (Math.abs(c.cyclingPct-a.cyclingPct)<=1e-4 && c.meters<a.meters)) ? c : a);
     const fastest=cands.reduce((a,c)=> c.meters<a.meters-1e-3 ? c : a);
     let balanced=null;
@@ -182,6 +214,6 @@
     return dirs;
   }
 
-  const Router={ load, route, routeTwo, routeThree, nearestNode, MAX_SNAP, get loaded(){return loaded;}, get size(){return NODES.length;} };
+  const Router={ load, route, routeTwo, routeThree, routeThrough, nearestNode, MAX_SNAP, get loaded(){return loaded;}, get size(){return NODES.length;} };
   if(typeof module!=='undefined' && module.exports) module.exports=Router; else global.Router=Router;
 })(typeof self!=='undefined'?self:this);

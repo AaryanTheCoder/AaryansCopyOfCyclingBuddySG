@@ -218,11 +218,13 @@
         <button class="rt-swap" id="rtSwapBtn" type="button" aria-label="Swap start and destination" hidden>
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M7 4v14M4.5 6.5 7 4l2.5 2.5M17 20V6M14.5 17.5 17 20l2.5-2.5"/></svg>
         </button>
+        <div id="rtStops" class="rt-stops"></div>
         <div class="rt-row rt-to" id="rtToRow">
           <span class="rt-node rt-node-b" aria-hidden="true"></span>
           <input id="rtSearch" class="rt-input" type="search" autocomplete="off" enterkeyhint="search" placeholder="Destination" aria-label="Destination: search a park, MRT station or Singapore postcode, or tap the map">
         </div>
       </div>
+      <button class="btn rt-add-stop" id="rtAddStopBtn" type="button">+ Add stop</button>
       <div id="rtScope" class="rt-scope">Set each point: current location <svg class="rt-ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 21s-6-5.6-6-10a6 6 0 0 1 12 0c0 4.4-6 10-6 10z"/><circle cx="12" cy="11" r="2.3" fill="currentColor" stroke="none"/></svg> · tap the map · search parks, MRT &amp; postcodes</div>
       <div id="rtMapHint" class="rt-maphint" hidden></div>
       <div id="rtChips" class="rt-chips" hidden></div>
@@ -231,7 +233,14 @@
       <div id="rtOptions" hidden></div>
       <div id="rtActionBar" class="rt-actionbar" hidden>
         <button class="btn primary rt-go" id="rtGoBtn">GO</button>
+        <button class="btn" id="rtGoogleBtn" type="button" aria-expanded="false" aria-controls="rtGooglePanel">Google Maps ↗</button>
         <button class="rt-more" id="rtMoreBtn" type="button" aria-haspopup="true" aria-expanded="false" aria-label="More route actions"><svg viewBox="0 0 24 24" fill="currentColor" stroke="none"><circle cx="5" cy="12" r="1.7"/><circle cx="12" cy="12" r="1.7"/><circle cx="19" cy="12" r="1.7"/></svg></button>
+      </div>
+      <div id="rtGooglePanel" class="rt-google" hidden>
+        <p>Open your route in Google Maps to explore before riding. Google calculates its own paths, so they may differ. Route sections include points along your selected Cycling Buddy route.</p>
+        <div id="rtGoogleOverview" class="rt-google-links"></div>
+        <div id="rtGoogleLinks" class="rt-google-links"></div>
+        <details><summary>Street View along this route</summary><p>These previews use points on your Cycling Buddy route. Imagery may be unavailable on some paths.</p><div id="rtStreetLinks" class="rt-google-links"></div></details>
       </div>
       <div id="rtMenu" class="rt-menu" role="menu" hidden>
         <button class="rt-menu-item" id="rtSaveBtn" role="menuitem" type="button">Save destination</button>
@@ -258,7 +267,7 @@
     <p>Everything for a Singapore ride on one map: the <b>7 Park Connector loops</b>, LTA's cycling paths, the Rail Corridor, every park &amp; nature reserve, and island-wide bike parking. Plan routes offline, check the rain &amp; air quality, find your nearest connector, and record your ride.</p>
     <p><b>What you can do</b></p>
     <ul>
-      <li><b>Plan a route offline</b> <span class="kbd">⦚</span> — tap a start &amp; destination for turn-by-turn that prefers park connectors and avoids expressways. You get a recommended route plus <b>Balanced</b> and <b>Fastest</b> options, and <b>bridges &amp; underpasses</b> appear as markers along the way.</li>
+      <li><b>Plan a route offline</b> <span class="kbd">⦚</span> — choose a start &amp; destination, then use <b>+ Add stop</b> to visit up to 8 stops in order. Search or tap the map for each stop; use its arrows to reorder it. Turn-by-turn prefers park connectors and avoids expressways. You get a recommended route plus <b>Balanced</b> and <b>Fastest</b> options, and <b>bridges &amp; underpasses</b> appear as markers along the way. Use <b>Google Maps ↗</b> to explore route sections or Street View; Google may choose different paths. Opening a link shares its route points with Google.</li>
       <li><b>Check weather &amp; air quality</b> <span class="kbd">⛅</span> — a live 2-hour rain forecast, the current temperature, UV index and PM2.5 for where you are, and an island rain-zone map (the <b>cloud</b> button, top-right).</li>
       <li><b>Find your nearest connector &amp; rack</b> <span class="kbd">📍</span> — one tap shows your position, the closest park connector, and the nearest bike parking.</li>
       <li><b>Follow your heading</b> <span class="kbd">➤</span> — the compass turns the map to face the way you're riding; twist two fingers to rotate any time.</li>

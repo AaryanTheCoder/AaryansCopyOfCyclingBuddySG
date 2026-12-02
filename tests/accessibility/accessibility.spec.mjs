@@ -24,6 +24,13 @@ test('initial responsive application and route state meet automated WCAG 2.2 AA 
   });
   await expect(page.locator('#rtDirs')).toBeVisible();
   await expectNoViolations(page, 'route directions');
+
+  await page.getByRole('button', { name: '+ Add stop', exact: true }).click();
+  await page.evaluate(() => handleRouteClick([103.8730, 1.4180]));
+  await expect(page.locator('#rtDirs')).toBeVisible();
+  await page.getByRole('button', { name: 'Google Maps ↗', exact: true }).click();
+  await page.locator('#rtGooglePanel summary').click();
+  await expectNoViolations(page, 'multiple stops and Google Maps export');
 });
 
 test('modal focus is contained, closed dialogs are inert, and focus returns to the opener', async ({ page }) => {
