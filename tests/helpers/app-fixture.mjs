@@ -5,6 +5,30 @@ export const TEST_STYLE = {
   layers: [{ id: 'background', type: 'background', paint: { 'background-color': '#e9ede7' } }]
 };
 
+export function placeFeature(name, coordinates = [103.8730, 1.4180], id = 1001, properties = {}) {
+  return { type: 'Feature', geometry: { type: 'Point', coordinates }, properties: {
+    name, osm_type: 'N', osm_id: id, osm_value: 'cafe', countrycode: 'SG',
+    housenumber: '10', street: 'Test Road', postcode: '123456', ...properties
+  } };
+}
+
+export async function mockSpeech(page, unsupported = false) {
+  await page.addInitScript(unsupported => {
+    const state = { spoken: [], cancels: 0 };
+    const synth = {
+      speaking: false, pending: false, current: null,
+      getVoices: () => [{ lang: 'en-US', localService: false }, { lang: 'en-SG', localService: true }],
+      speak(u) { this.current = u; this.speaking = true; state.spoken.push({ text: u.text, local: u.voice?.localService }); },
+      cancel() { state.cancels++; this.speaking = false; const u = this.current; this.current = null; u?.onerror?.({ error: 'canceled' }); }
+    };
+    state.finish = () => { const u = synth.current; synth.current = null; synth.speaking = false; u?.onend?.(); };
+    state.fail = error => { const u = synth.current; synth.current = null; synth.speaking = false; u?.onerror?.({ error }); };
+    window.__speech = state;
+    Object.defineProperty(window, 'speechSynthesis', { configurable: true, value: unsupported ? undefined : synth });
+    Object.defineProperty(window, 'SpeechSynthesisUtterance', { configurable: true, value: unsupported ? undefined : class { constructor(text) { this.text = text; } } });
+  }, unsupported);
+}
+
 export const WEATHER = {
   code: 0,
   data: {
@@ -62,6 +86,9 @@ export async function openArtifact(page, options = {}) {
     body: 'window.goatcounter = window.goatcounter || { count() {} };'
   }));
   await page.route('**/favicon.ico', route => route.fulfill({ status: 204, body: '' }));
+  await page.route('https://photon.komoot.io/**', route => route.fulfill({
+    status: 200, contentType: 'application/json', body: '{"type":"FeatureCollection","features":[]}'
+  }));
   await page.route('https://api-open.data.gov.sg/**', route => route.fulfill(options.weatherFailure ? {
     status: 503,
     contentType: 'application/json',

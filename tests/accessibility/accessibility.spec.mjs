@@ -1,6 +1,6 @@
 import AxeBuilder from '@axe-core/playwright';
 import { expect, test } from '@playwright/test';
-import { openArtifact } from '../helpers/app-fixture.mjs';
+import { openArtifact, placeFeature, mockSpeech } from '../helpers/app-fixture.mjs';
 
 const wcagTags = ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa'];
 
@@ -31,6 +31,27 @@ test('initial responsive application and route state meet automated WCAG 2.2 AA 
   await page.getByRole('button', { name: 'Google Maps ↗', exact: true }).click();
   await page.locator('#rtGooglePanel summary').click();
   await expectNoViolations(page, 'multiple stops and Google Maps export');
+});
+
+test('online place suggestions and map-pin actions meet automated WCAG checks', async ({ page }) => {
+  await openArtifact(page);
+  await page.route('https://photon.komoot.io/**', route => route.fulfill({
+    status: 200, contentType: 'application/json', body: JSON.stringify({ features: [placeFeature('Test bakery')] })
+  }));
+  await page.locator('#mapSearch').fill('bakery');
+  await expect(page.locator('#mapSearchResults .rt-result')).toBeVisible();
+  await expectNoViolations(page, 'online search suggestions');
+  await page.locator('#mapSearchResults .rt-result').click();
+  await expectNoViolations(page, 'search result pin');
+});
+
+test('voice guidance toggle announces its state and meets automated WCAG checks', async ({ page }) => {
+  await mockSpeech(page);
+  await openArtifact(page);
+  await page.locator('#planRideBtn').click();
+  await page.getByRole('button', { name: 'Voice guidance: Off', exact: true }).click();
+  await expect(page.getByRole('button', { name: 'Voice guidance: On', exact: true })).toHaveAttribute('aria-pressed', 'true');
+  await expectNoViolations(page, 'voice guidance enabled');
 });
 
 test('modal focus is contained, closed dialogs are inert, and focus returns to the opener', async ({ page }) => {

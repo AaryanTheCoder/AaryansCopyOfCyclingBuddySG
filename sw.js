@@ -1,21 +1,13 @@
 /* Cycling Buddy SG PWA service worker — offline app shell + runtime basemap tile cache
    © 2026 Lin Jiaen · All rights reserved */
-const VERSION = 'cbsg-v50';
+const VERSION = 'cbsg-v52';
 
-// Preview and production are served from the SAME origin (jiaenlin.github.io) under different
-// sub-paths (/cycling-buddy-sg/ and /cycling-buddy-sg-preview/). CacheStorage is per-ORIGIN, so
-// without namespacing the two channels share cache buckets AND — worse — each channel's activate
-// step used to delete every cache that was not the current version's, which meant a newer preview
-// deploy would wipe the *production* app's offline shell on any browser that had visited both.
-// Namespacing every cache by channel, scoping all cache reads to this channel's named caches, and
-// only ever deleting this channel's own caches keeps the two installs completely independent.
+// Keep preview and production caches separate on their shared origin.
 const CHANNEL = self.location.pathname.includes('/cycling-buddy-sg-preview/') ? 'preview' : 'prod';
 const SHELL = VERSION + '-' + CHANNEL + '-shell';
 const TILES = VERSION + '-' + CHANNEL + '-tiles';
 const TILE_MAX = 800; // cap runtime tile cache entries
-// Matches only THIS channel's own shell/tiles caches, whatever the version token — never the other
-// channel's (its name ends -<other>-shell/tiles), never legacy un-namespaced caches like
-// cbsg-v42-shell (those carry no channel segment and are inert because reads are scoped by name).
+// Match only this channel, including older versions.
 const OWN_CACHE = new RegExp('^cbsg-.+-' + CHANNEL + '-(?:shell|tiles)$');
 
 const SHELL_ASSETS = [
@@ -37,10 +29,7 @@ const SHELL_ASSETS = [
 ];
 
 self.addEventListener('install', e => {
-  // Precache and then WAIT (no auto-skipWaiting): the page shows an "update" pill and the user
-  // chooses when to switch, so a new version never reloads someone mid-ride.
-  // {cache:'reload'} forces each asset from the network, not the HTTP cache — otherwise a version
-  // bump can precache stale files and ship a half-updated app.
+  // Fetch fresh shell assets; activate only after the user requests an update.
   e.waitUntil(caches.open(SHELL).then(c => c.addAll(
     SHELL_ASSETS.map(u => new Request(u, {cache: 'reload'}))
   )));
@@ -50,8 +39,7 @@ self.addEventListener('install', e => {
 self.addEventListener('message', e => { if(e.data === 'SKIP_WAITING') self.skipWaiting(); });
 
 self.addEventListener('activate', e => {
-  // Only reap THIS channel's own older caches. Leaving the other channel's caches (and any legacy
-  // un-namespaced ones) untouched is what stops a preview deploy from breaking production.
+  // Delete only this channel's outdated caches.
   e.waitUntil(
     caches.keys().then(keys => Promise.all(
       keys.filter(k => OWN_CACHE.test(k) && k !== SHELL && k !== TILES).map(k => caches.delete(k))
@@ -72,13 +60,10 @@ self.addEventListener('fetch', e => {
   const url = new URL(req.url);
   const sameOrigin = url.origin === self.location.origin;
 
-  // Analytics beacon (GoatCounter) -> never cache; let the pixel/beacon hit the network directly
-  // so counts always register and the tile cache stays clean. (gc.zgo.at kept for older clients.)
-  if(url.hostname === 'gc.zgo.at' || url.hostname.endsWith('.goatcounter.com')) return;
+  // Never cache analytics or typed place searches.
+  if(url.hostname === 'gc.zgo.at' || url.hostname.endsWith('.goatcounter.com') || url.hostname === 'photon.komoot.io') return;
 
-  // App navigations -> serve the matching cached page (offline-first). The feedback page is its own
-  // document, so route it there; everything else is the main app shell. Reads are scoped to this
-  // channel's SHELL cache so a stray same-origin cache from the other channel can never be served.
+  // Serve the correct cached document within this channel.
   if(req.mode === 'navigate'){
     const page = url.pathname.endsWith('/feedback.html') ? 'feedback.html' : 'index.html';
     e.respondWith(caches.open(SHELL).then(c => c.match(page)).then(r => r || fetch(req)));

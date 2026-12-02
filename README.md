@@ -30,6 +30,17 @@ tracking cookies.
 - **Multiple stops** — add up to 8 stops between your start and destination, search or tap the map
   to place them, drag their numbered pins, and use the arrows to change their order. Swapping the
   start and destination reverses the whole itinerary. Navigation keeps unvisited stops when rerouting.
+- **Voice guidance** — enable **Voice guidance: On** in the route planner before pressing GO.
+  Spoken cues cover approaching turns, stops, rerouting and arrival. It starts off and remembers your
+  choice. Muting or ending a ride stops speech immediately. Uses the browser's speech engine and
+  prefers an installed English voice; offline playback and screen-lock/background behavior depend
+  on your device. Visual directions remain available if speech is unsupported or fails.
+- **Place search** — find Singapore addresses, roads, landmarks and businesses listed in OpenStreetMap
+  from the map search bar or any route field. Select a map result to **Cycle here** or **Add stop**.
+  Suggestions appear after a short typing pause; parks, MRT stations and bundled postcodes still
+  work offline. Online suggestions send your typed query to [Photon](https://github.com/komoot/photon),
+  without your GPS position. Coverage depends on OpenStreetMap and the free public service's availability.
+  Recent and saved online destinations store a query and place identifier, never coordinates.
 - **Google Maps & Street View** — the **Google Maps ↗** button opens links for your selected route,
   including every stop and points along its path. Longer routes are split into sections to respect
   Google's mobile waypoint limit. Google calculates its own paths and may choose a different line;

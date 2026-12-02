@@ -21,6 +21,8 @@ const emptyFC = () => ({type:'FeatureCollection',features:[]});
 const D2R = Math.PI/180;
 const isDark = () => document.documentElement.getAttribute('data-theme') === 'dark';
 
+// Historical implementation notes: docs/architecture/APP_IMPLEMENTATION_NOTES.md
+
 // ---------- state ----------
 let META=null, CPN_META=null, RAIL_META=null, PCN_FEATURES=[], mapLoaded=false, fitted=false;
 let PARKS_META=null, RACKS_META=null, RACK_FEATURES=[], nearRack=null, CLOSURES_META=null, POI=[];
@@ -37,10 +39,6 @@ let pendingUpdateWorker=null, renderPendingUpdate=null;
 // compass / heading-follow ("face direction") mode
 let headingMode=false, deviceHeading=null, deviceHeadingTs=0, camRAF=null, navStage=0; // navStage: 0 off · 1 facing (zoom-in) · 2 overview (zoom-out + route arrows)
 const camTarget={center:null, bearing:null};
-// Facing-direction auto-correction: the phone magnetometer drifts (magnetic interference, weak
-// calibration), so the map can face the wrong way. While actually moving, GPS course-over-ground is
-// ground truth; when the compass disagrees with it past HDG_TOL° for longer than HDG_HOLD, ease a
-// bias into the shown heading so it re-aligns smoothly. Bias 0 → identical to before (inert).
 let headingBias=0, hdgMismatchSince=0, hdgCorrecting=false;
 const HDG_TOL=35, HDG_HOLD=4000, HDG_GAIN=0.15, HDG_MOVE_MS=2.0;
 // weather (NEA 2-hour forecast)
@@ -145,9 +143,6 @@ function showParkPopup(e, f){
 function addLayers(){
   const dark = isDark();
 
-  // Parks & nature reserves — added first so they sit at the bottom: an area wash under every
-  // line. Reserves get the same hue at a heavier opacity (more green = wilder), which keeps the
-  // loop line colours the only thing competing on hue.
   if(!map.getSource('parks')) map.addSource('parks',{type:'geojson',data:'data/parks.polys.geojson'});
   const parkCol = getVar('--park') || (dark?'#3FA96B':'#2E8B57');
   const parkVis = parksVisible ? 'visible' : 'none';
@@ -178,9 +173,6 @@ function addLayers(){
   if(!map.getLayer('cpn-line')) map.addLayer({id:'cpn-line',type:'line',source:'cpn',
     layout:{'line-join':'round','line-cap':'round','visibility':cpnVis}, paint:{'line-color':cpnColor,'line-width':wCpn,'line-opacity':0.9}});
 
-  // Rideable-network gap-fill: OSM cycling paths the router can use that the LTA layer doesn't draw.
-  // Rendered identically to the LTA cycling paths (same colour, casing, widths) and toggled with them,
-  // so the map shows everything you can actually ride. Source: data/rideable.lines.geojson (ODbL).
   if(!map.getSource('rideable')) map.addSource('rideable',{type:'geojson',data:'data/rideable.lines.geojson'});
   if(!map.getLayer('rideable-casing')) map.addLayer({id:'rideable-casing',type:'line',source:'rideable',
     layout:{'line-join':'round','line-cap':'round','visibility':cpnVis}, paint:{'line-color':cpnCasing,'line-width':wCpnC,'line-opacity':0.75}});
@@ -206,15 +198,9 @@ function addLayers(){
   if(!map.getLayer('pcn-line')) map.addLayer({id:'pcn-line',type:'line',source:'pcn',filter:loopFilter(),
     layout:{'line-join':'round','line-cap':'round'}, paint:{'line-color':colorExpr,'line-width':wLine}});
 
-  // Cycling closures / diversions. We DON'T reroute or trace the schematic official detour (that
-  // was wrong twice). Instead we flag the affected stretch of the existing loop: a red "diversion
-  // risk" GLOW under the pink (so the loop stays crisp, haloed red) + a 🚳 marker; tap → the
-  // official map. Real PCN geometry, clipped to the affected area (see build/build_closures.js).
   if(!map.getSource('closures')) map.addSource('closures',{type:'geojson',data:'data/closures.geojson'});
   const closedGlow = getVar('--closed') || (dark?'#F87171':'#DC2626');
   const closuresVis = closuresVisible ? 'visible' : 'none';
-  // A translucent red highlight over the affected pink stretch (drawn on top → the pink glows red).
-  // Deliberately no line-blur / no extreme width: kept to normal line params like every other layer.
   if(!map.getLayer('risk-glow')) map.addLayer({id:'risk-glow',type:'line',source:'closures',filter:['==',['get','kind'],'risk'],
     layout:{'line-join':'round','line-cap':'round','visibility':closuresVis},
     paint:{'line-color':closedGlow,
@@ -269,8 +255,6 @@ function addLayers(){
       'icon-size':['interpolate',['linear'],['zoom'],10,0.5,13,0.9],
       'icon-allow-overlap':true,'icon-ignore-placement':true}});
 
-  // Bike parking (LTA racks) — points on top, and only from z13.5: they're an amenity you look
-  // for once you're nearly there, not island-wide furniture.
   rackEnsureIcons();
   if(!map.getSource('racks')) map.addSource('racks',{type:'geojson',data:'data/racks.points.geojson'});
   if(!map.getLayer('racks-pt')) map.addLayer({id:'racks-pt',type:'symbol',source:'racks',
@@ -290,8 +274,6 @@ function addLayers(){
 
   refreshNearestSource(); refreshTrackSource(); refreshRouteSource(); refreshWxSource();
 }
-// Soft caution marker — an amber rounded warning triangle with a white "!", drawn to canvas
-// (offline-safe). Gentler than a red "no cycling" prohibition; the closure detail is in the popup.
 function closureEnsureIcon(){
   if(map.hasImage('closed-ic')) return;
   const dpr=3, size=38;
@@ -311,8 +293,6 @@ function closureEnsureIcon(){
   ctx.beginPath(); ctx.arc(cx, cy+4.4, 1.4, 0, Math.PI*2); ctx.fill();
   try{ map.addImage('closed-ic', ctx.getImageData(0,0,size*dpr,size*dpr), {pixelRatio:dpr}); }catch(e){}
 }
-// Rack markers are drawn to canvas rather than using map glyphs: no font fetch, so they stay
-// crisp and keep working offline. Ids carry the theme because setStyle drops added images.
 function rackIconId(sheltered){ return 'rack-'+(sheltered?'sh':'op')+'-'+(isDark()?'d':'l'); }
 function rackEnsureIcons(){
   const dpr=3, size=26, r=8.5;
@@ -357,9 +337,6 @@ fetch('data/cpn.meta.json').then(r=>r.json()).then(m=>{ CPN_META=m; appendCpnRow
 fetch('data/rail.meta.json').then(r=>r.json()).then(m=>{ RAIL_META=m; appendRailRow(); });
 fetch('data/wx.zones.geojson').then(r=>r.json()).then(z=>{ ZONES=z; refreshWxSource(); }).catch(()=>{});
 fetch('data/parks.meta.json').then(r=>r.json()).then(m=>{ PARKS_META=m; appendParksRow(); }).catch(()=>{});
-// Offline place index for route search-by-name: named parks & reserves plus MRT/LRT stations,
-// each a {name, lng, lat, kind} record. Parks come from the polygon layer; stations from the
-// prebuilt data/mrt.json (build/build_mrt.py). Both resolve by name (rk:'poi') at pick time.
 function polyCentroid(geom){
   const rings = geom.type==='Polygon' ? geom.coordinates : geom.type==='MultiPolygon' ? geom.coordinates.flat() : [];
   let sx=0, sy=0, n=0; for(const ring of rings) for(const c of ring){ sx+=c[0]; sy+=c[1]; n++; }
@@ -370,8 +347,6 @@ fetch('data/parks.polys.geojson').then(r=>r.json()).then(g=>{
   POI = g.features.map(f=>{ const c=f.properties&&f.properties.name ? polyCentroid(f.geometry) : null; return c ? {name:f.properties.name, lng:c[0], lat:c[1], kind:'park'} : null; }).filter(Boolean);
   loadMrt();   // append stations after parks so the parks assignment above can't clobber them
 }).catch(loadMrt);
-// Offline SG postcode index (OSM addr:postcode, ODbL) — lazy: fetched + runtime-cached on first
-// route-planner open, decoded from the 7-byte packed format built by build/download_postcodes.py.
 let POSTCODES=null, pcLoading=null;
 function loadPostcodes(){
   if(pcLoading) return pcLoading;
@@ -410,11 +385,6 @@ function onPos(e){
   if(headingMode){ camTarget.center=[user.lng,user.lat]; const b=currentHeading(); if(b!=null) camTarget.bearing=b; }
   if(navActive) liveGuidance();
 }
-// Heading arrowhead on the blue user dot — rotationAlignment:'map' keeps it on the true bearing.
-// Visibility mirrors the GeolocateControl dot itself: shown while the dot is on the map (active OR
-// background — so "face direction" keeps it), hidden the instant the dot is removed (location off).
-// Updates are coalesced to a single rAF and skip no-op writes, so a ~60 Hz compass stream can't
-// thrash the marker's layout.
 let userArrowEl=null, userArrow=null, dotEl=null, arrowRAF=0, arrowHead=null, arrowPos=null;
 function ensureUserArrow(){
   if(userArrow) return;
@@ -533,8 +503,6 @@ function wxInfo(f){
 try{ const s=JSON.parse(localStorage.getItem('wx')||'null'); if(s && s.areas && s.areas.length) WX=s; }catch(e){}
 function wxIsStale(){ return !WX || !navigator.onLine || (Date.now()-(WX.at||0))>35*60*1000; }
 function wxEndLabel(){ if(WX && WX.validText){ const p=WX.validText.split(/\s+to\s+/i); if(p[1]) return p[1].trim(); } return ''; }
-// NEA refreshes the 2-hr forecast ~every 30 min; if its own update is >2 h old the feed has frozen
-// (it keeps returning 200 with a stale window). Flag it so we don't show an old window as if current.
 const WX_DELAY_MS=2*60*60*1000;
 function wxForecastDelayed(){ return !!(WX && WX.upd && (Date.now()-WX.upd)>WX_DELAY_MS); }
 function loadWeather(force){
@@ -582,9 +550,6 @@ function wxGoLabel(sev){
     default:      return {label:'Good to ride', sev:'safe'};   // clear / cloud / wind
   }
 }
-// ---------- live environment readings (NEA real-time · air temperature / UV / PM2.5) ----------
-// Same CORS-open host as the forecast (SW network-firsts it → last snapshot offline). Raw readings
-// with coords are stored; the nearest-to-rider is picked at render.
 const ENV_URLS={ temp:'https://api-open.data.gov.sg/v2/real-time/api/air-temperature',
                  uv:'https://api-open.data.gov.sg/v2/real-time/api/uv',
                  pm25:'https://api-open.data.gov.sg/v2/real-time/api/pm25' };
@@ -641,8 +606,6 @@ function updateWxUI(){
   // temperature leads the header (big) — it and the stats below stay live even when the rain feed freezes
   const tEl=$('wxTemp'); tEl.textContent = temp!=null ? Math.round(temp)+'°' : ''; tEl.hidden = temp==null;
   if(wxForecastDelayed()){
-    // NEA's forecast feed has stalled (still 200s but hours old) — don't pass off an old window as
-    // current. The temperature and the UV/PM2.5 stats below are separate feeds and stay live.
     $('wxIc').textContent='⏳';
     $('wxMain').textContent='Rain forecast delayed';
     $('wxSub').textContent=place+' · NEA feed not updating';
@@ -698,10 +661,6 @@ function updateRouteWx(){
   el.innerHTML=`<span class="wx-ic">${emoji}</span><span>${esc(txt)}</span>`;
   el.dataset.sev=sev; el.hidden=false;
 }
-// ---- route crossings (v39): the PCN's OWN canal/river bridges + road underpasses on this route ----
-// data/crossings.json = { bridge:[[lng,lat,name],…], underpass:[[lng,lat],…] } — OSM waterways ∩ the
-// cycling network (bridges) + tunnel=yes cycle/foot ways on it (underpasses). We flag only the ones the
-// planned route actually rides and list them in order along the way.
 let CROSS=null, crossLoading=null;
 function loadCrossings(){
   if(CROSS) return Promise.resolve(CROSS);
@@ -723,9 +682,6 @@ function routeCrossings(coords){
       if(d<best){ best=d; along=cum[i-1]+t*Math.sqrt(L2); } }
     return {d:best, along};
   }
-  // Each crossing is a real structure SPAN [end1,end2] (from OSM bridge=yes / tunnel=yes geometry).
-  // Put the icon at the end the rider reaches first (lower "along") — the entrance on the side you're
-  // coming from. It flips with route direction and never lands at the far end. No fixed distance used.
   const hits=[];
   function add(kind, e1, e2, name){
     const r1=onRoute(e1[0],e1[1]), r2=onRoute(e2[0],e2[1]);
@@ -745,8 +701,6 @@ const CROSS_IC={
   bridge:'<path d="M2 17h20"/><path d="M4 17c1.6-5.6 14.4-5.6 16 0"/><path d="M8 14.3V17M16 14.3V17"/>',
   underpass:'<path d="M3 20v-7a9 9 0 0 1 18 0v7"/><path d="M3 16.4h18"/>'
 };
-// crossings ride ON the map, only along the planned route: a marker at each bridge/underpass so a
-// rider sees "a bridge/underpass is ahead" without cluttering the panel. Tap a marker for its name.
 let crossMarkers=[], crossPop=null, routeCross=[];
 const CROSS_WARN=120;   // metres ahead: announce an approaching crossing once, as a nav notice
 function crossLabel(h){ return h.kind==='bridge' ? (h.name?'Bridge over '+h.name:'Canal bridge') : 'Underpass'; }
@@ -772,8 +726,6 @@ function renderRouteCrossings(){
   }
   updateCrossVisibility();
 }
-// During GO, announce a crossing once when it comes within CROSS_WARN metres AHEAD of the rider —
-// a normal navigation notice ("Underpass ahead"), matched to the direction actually being travelled.
 function announceCrossing(proj){
   if(!routeCross.length || !user) return;
   let best=null;
@@ -786,8 +738,6 @@ function announceCrossing(proj){
   }
   if(best){ best.h.announced=true; toast(crossLabel(best.h)+' ahead'); }
 }
-// bridge/underpass markers only make sense up close: hide them on a zoomed-out route overview, show
-// them when zoomed in or while navigating (GO), so the whole-route view stays clean.
 const CROSS_MIN_ZOOM=14.2;
 function updateCrossVisibility(){
   const show = navActive || map.getZoom() >= CROSS_MIN_ZOOM;
@@ -1021,8 +971,6 @@ function ensureExtrasSep(){
   const body=$('lgBody'); if(!body || !body.children.length) return;
   if(!body.querySelector('.lg-sep-x')){ const s=document.createElement('div'); s.className='lg-sep lg-sep-x'; body.appendChild(s); }
 }
-// Each extra layer arrives on its own fetch, so order by rank rather than arrival:
-// Rail Corridor · cycling paths · parks · bike parking · diversions.
 const EXTRA_RANK = {rail:1, cpn:2, parks:3, racks:4, closures:5};
 function insertExtra(row, key){
   const body=$('lgBody'); const rank=EXTRA_RANK[key];
@@ -1037,8 +985,6 @@ function appendRailRow(){
   ensureExtrasSep();
   const sk=$('sheetRailKm'); if(sk) sk.textContent=RAIL_META.total_km.toFixed(1);
   const row=document.createElement('div'); row.className='lrow lrow-rail';
-  // just the distance — the 6.7 km closure is carried by the dashed style, the tap popup and the
-  // About sheet, and a second fact here wraps the 188px phone panel onto two lines
   row.innerHTML =
     `<button class="sw" aria-pressed="true" aria-label="Toggle Rail Corridor"><i style="background:var(--rail)"></i></button>`+
     `<button class="meta" aria-label="Frame Rail Corridor"><span class="name">Rail Corridor</span><span class="km">${RAIL_META.total_km.toFixed(1)} km</span></button>`+
@@ -1145,25 +1091,16 @@ $('themeBtn').addEventListener('click', ()=>{
   document.documentElement.setAttribute('data-theme', t);
   localStorage.setItem('theme', t);
   syncThemeIcon();
-  // diff:false forces a full style reload. OpenFreeMap's light/dark styles share one layer
-  // structure, so a diffed setStyle succeeds silently — which strips our overlays without ever
-  // firing style.load to re-add them.
   map.setStyle(t==='dark'?DARK_STYLE:LIGHT_STYLE, {diff:false}); // style.load re-adds our layers
 });
 
 // ---------- FABs ----------
 $('locBtn').addEventListener('click', ()=>{
-  // One-tap exit. MapLibre's tracking cycles OFF→ACTIVE_LOCK→(pan)→BACKGROUND, and from BACKGROUND a
-  // tap only re-locks — so once you'd panned, the dot could never be dismissed. Outside a ride, if
-  // location is running in any state, force it fully off (trigger until _watchState reports OFF).
   if(!navActive && geo._watchState && geo._watchState !== 'OFF'){
     let guard=0; while(geo._watchState !== 'OFF' && guard++ < 4) geo.trigger();
     if(headingMode) exitHeading(true);
     stopOrientation();
     setLocActive(false);
-    // Exiting location drops everything anchored to the rider's position: the dashed nearest-
-    // connector line and the two proximity cards (nearest connector, nearest rack). Keep the fix
-    // itself only while a recording is running, which relies on it.
     if(!recording) user=null;
     nearest=null; nearRack=null;
     updateUserArrow(); updateNearUI(); updateRackUI(); refreshNearestSource();
@@ -1230,9 +1167,6 @@ function currentHeading(){
   return null;
 }
 function biasedHeading(h){ return h==null ? null : ((h + headingBias) % 360 + 360) % 360; }
-// Nudge headingBias so the drift-corrected compass re-aligns with the GPS course — but only while
-// following and genuinely moving, and only once the disagreement has persisted (normal turns and
-// brief GPS-course noise never trigger it). Called once per GPS fix from onPos; smooth by design.
 function updateHeadingBias(){
   if(!headingMode){ hdgMismatchSince=0; hdgCorrecting=false; return; }
   const now=performance.now();
@@ -1318,16 +1252,10 @@ function enterRoute(){
   if(routeOptions){ renderRoutes(routeOptions); selectRoute(routeSel,false); }
   else resetRoutePanel();   // start is an explicit choice now (⌖ current location / search / tap) — no silent auto-fill
   updateFieldStates();
-  // Deliberately no auto-focus: focusing the search field pops the phone keyboard over the whole
-  // planner. The glowing start field guides where to act; the user taps it when ready to type.
 }
 function exitRoute(){
-  // While a ride is running the route button / X must NOT tear down the planner — that used to hide
-  // the GO controls and strand the route line on the map. Warn and keep navigation intact instead.
   if(navActive){ toast('End your ride first'); return; }
   routeMode=false; map.getCanvas().style.cursor=''; closeMenu();
-  // "Off" means a clean map: leaving the planner clears the plan and its markers — unless you're
-  // actively navigating, when the route stays so you can keep riding it.
   if(!navActive){ clearRoutePoints(); clearCrossMarkers(); routeResult=null; routeOptions=null; refreshRouteSource(); }
   show('viewNearest');
 }
@@ -1347,12 +1275,14 @@ function updateFieldStates(){
 
 // A stop keeps its own ID when moved, so its search results and marker stay together.
 function renderStops(){
+  cancelPlaceSearch();
   const box=$('rtStops'); box.textContent='';
   routeStops.forEach((s,i)=>{
     const item=document.createElement('div');
-    item.innerHTML=`<div class="rt-row" id="rtStopRow${s.id}"><span class="rt-stop-number" aria-hidden="true">${i+1}</span><input id="rtStopInput${s.id}" class="rt-input" type="search" autocomplete="off" placeholder="Stop ${i+1}" aria-label="Stop ${i+1}: search or tap the map"></div><div id="rtStopResults${s.id}" class="rt-results" hidden></div><div class="rt-stop-controls"><button type="button" aria-label="Move stop ${i+1} up" ${i===0?'disabled':''}>↑</button><button type="button" aria-label="Move stop ${i+1} down" ${i===routeStops.length-1?'disabled':''}>↓</button><button type="button" aria-label="Remove stop ${i+1}">Remove</button></div>`;
+    item.innerHTML=`<div class="rt-row" id="rtStopRow${s.id}"><span class="rt-stop-number" aria-hidden="true">${i+1}</span><input id="rtStopInput${s.id}" class="rt-input" type="search" autocomplete="off" placeholder="Stop ${i+1}" aria-label="Stop ${i+1}: search or tap the map" aria-describedby="searchPrivacy"></div><div id="rtStopResults${s.id}" class="rt-results" hidden></div><div class="rt-stop-controls"><button type="button" aria-label="Move stop ${i+1} up" ${i===0?'disabled':''}>↑</button><button type="button" aria-label="Move stop ${i+1} down" ${i===routeStops.length-1?'disabled':''}>↓</button><button type="button" aria-label="Remove stop ${i+1}">Remove</button></div>`;
     box.appendChild(item);
     const input=$('rtStopInput'+s.id), results=$('rtStopResults'+s.id);
+    bindPlaceInput(input.id,results.id);
     input.value=s.name||'';
     input.addEventListener('focus',()=>{ activeRouteStop=s.id; updateFieldStates(); rtHint('Search for stop '+(i+1)+' or tap the map.'); });
     input.addEventListener('input',()=>{
@@ -1402,7 +1332,7 @@ function updateMapHint(){
 }
 function hideOptions(){ for(const id of ['rtOptions','rtDirs','rtNotice','rtWx','rtActionBar','rtMenu','rtGooglePanel']){ const e=$(id); if(e)e.hidden=true; } clearCrossMarkers(); $('rtMoreBtn').setAttribute('aria-expanded','false'); $('rtGoogleBtn').setAttribute('aria-expanded','false'); setDockH(); }
 function resetRoutePanel(){ hideOptions(); routeOptions=null; routeEndName=null; const ts=$('rtSearch'); if(ts) ts.value=''; if(!routeStart) setFromLabel(''); hideResults('rtFromResults'); hideResults('rtResults'); renderChips(); updateMapHint(); rtHint(''); updateFieldStates(); updateRtControls(); }
-function hideResults(id){ const b=$(id); if(b){ b.hidden=true; b.textContent=''; b._hits=null; } }
+function hideResults(id){ if(id===activeSearchBox) cancelPlaceSearch(); const b=$(id); if(b){ b.hidden=true; b.textContent=''; b._hits=null; } }
 function setPoint(which,ll){
   const color = which==='start' ? '#22B573' : (getVar('--rec')||'#e02749');
   const m=new maplibregl.Marker({color, draggable:true}).setLngLat(ll).addTo(map);
@@ -1418,6 +1348,7 @@ function onEndpointDragged(which,ll){
   if(routeStart && routeEnd) computeRoute();   // both ends set → recompute in place
 }
 function clearRoutePoints(){
+  cancelNavVoice();
   routeRevision++; pendingStartLoc=false;
   if(mkStart){mkStart.remove();mkStart=null;} if(mkEnd){mkEnd.remove();mkEnd=null;}
   routeStops.forEach(s=>{ if(s.marker) s.marker.remove(); });
@@ -1525,8 +1456,6 @@ function updateRtControls(){
   setDockH();   // control set changed → keep FABs/peek synced
 }
 function closeMenu(){ const m=$('rtMenu'); if(m) m.hidden=true; const b=$('rtMoreBtn'); if(b) b.setAttribute('aria-expanded','false'); }
-// Recent + Saved destinations — on-device only (localStorage), no accounts, no sync. We persist a
-// re-resolvable reference (name + kind + key), never coordinates, so no location data is stored.
 function lsGet(k){ try{ return JSON.parse(localStorage.getItem(k)||'[]'); }catch(_){ return []; } }
 function lsSet(k,v){ try{ localStorage.setItem(k, JSON.stringify(v)); }catch(_){} }
 function addRecent(e){ if(!e||!e.name||!e.rk) return; const r=lsGet('cbsg.recent').filter(x=>x.name!==e.name); r.unshift({name:e.name,rk:e.rk,rv:e.rv}); lsSet('cbsg.recent', r.slice(0,6)); }
@@ -1565,7 +1494,18 @@ function setStartFromSearch(p){   // a From-field search pick becomes the start 
   setPoint('start',[p.lng,p.lat]); updateFieldStates(); updateMapHint(); updateRtControls();
   if(routeEnd) computeRoute(); else renderChips();
 }
-function chipPick(e){
+async function chipPick(e){
+  if(e.rk==='photon'){
+    const revision=routeRevision; cancelPlaceSearch();
+    const controller=placeController=new AbortController();
+    try{
+      const client=await loadPlaceSearch(), hits=await client.search(e.rv.query,controller.signal);
+      const p=hits.find(p=>p.rv.id===e.rv.id && p.rv.type===e.rv.type);
+      if(controller.signal.aborted || !routeMode || revision!==routeRevision) return;
+      if(p) routeToDestination([p.lng,p.lat],p.name,p); else toast('Place not found — search again');
+    } catch(_){ if(!controller.signal.aborted) toast('Online place unavailable — search again when connected'); }
+    return;
+  }
   if(e.rk==='postcode' && !POSTCODES){ loadPostcodes().then(()=>chipPick(e)); return; }
   const ll=resolveRef(e);
   if(ll) routeToDestination(ll, e.name, {rk:e.rk, rv:e.rv});
@@ -1573,6 +1513,39 @@ function chipPick(e){
 }
 // ---------- live turn-by-turn navigation ----------
 let navActive=false, offRouteCount=0;
+const voiceSupported=!!globalThis.speechSynthesis && typeof globalThis.SpeechSynthesisUtterance==='function';
+let voiceEnabled=voiceSupported && lsGet('cbsg.voice')===true, voiceUtterance=null;
+const voiceSeen=new Set();
+function updateVoiceButton(){
+  const b=$('rtVoiceBtn'); b.disabled=!voiceSupported;
+  b.textContent=voiceSupported?'Voice guidance: '+(voiceEnabled?'On':'Off'):'Voice guidance unavailable';
+  b.setAttribute('aria-pressed',String(voiceEnabled));
+}
+function cancelNavVoice(){ voiceUtterance=null; if(voiceSupported) try{ speechSynthesis.cancel(); }catch(_){} }
+// Remember each cue, so repeated GPS fixes do not repeat the same instruction.
+function speakNav(text,key,interrupt=false){
+  if(!voiceEnabled || voiceSeen.has(key)) return;
+  try{
+    if(!interrupt && (speechSynthesis.speaking || speechSynthesis.pending)) return;
+    const u=new SpeechSynthesisUtterance(text), voices=speechSynthesis.getVoices().filter(v=>/^en\b/i.test(v.lang));
+    u.lang='en-SG'; u.voice=voices.find(v=>v.localService)||voices[0]||null;
+    voiceUtterance=u;
+    if(interrupt) speechSynthesis.cancel();
+    u.onend=()=>{ if(voiceUtterance===u) voiceUtterance=null; };
+    u.onerror=e=>{ if(voiceUtterance===u && !['canceled','interrupted'].includes(e.error)) voiceFailed(); };
+    speechSynthesis.speak(u); voiceSeen.add(key);
+  } catch(_){ voiceFailed(); }
+}
+function voiceFailed(){
+  cancelNavVoice(); voiceEnabled=false; lsSet('cbsg.voice',false); updateVoiceButton();
+  toast('Voice unavailable — check your device voice settings');
+}
+$('rtVoiceBtn').addEventListener('click',()=>{
+  voiceEnabled=!voiceEnabled; lsSet('cbsg.voice',voiceEnabled); voiceSeen.clear(); cancelNavVoice(); updateVoiceButton();
+  if(voiceEnabled) speakNav('Voice guidance on.','enabled',true);
+});
+updateVoiceButton();
+addEventListener('pagehide',cancelNavVoice);
 function bearingDeg(a,b){ const y=Math.sin((b[0]-a[0])*D2R)*Math.cos(b[1]*D2R); const x=Math.cos(a[1]*D2R)*Math.sin(b[1]*D2R)-Math.sin(a[1]*D2R)*Math.cos(b[1]*D2R)*Math.cos((b[0]-a[0])*D2R); return (Math.atan2(y,x)/D2R+360)%360; }
 function projectOnRoute(ll, coords){
   const kx=Math.cos(ll[1]*D2R)*111320, ky=110540, px=ll[0]*kx, py=ll[1]*ky;
@@ -1591,7 +1564,7 @@ function nextTurn(coords, proj){
   let acc=(1-proj.t)*haversine(coords[proj.i][1],coords[proj.i][0],coords[proj.i+1][1],coords[proj.i+1][0]);
   for(let j=proj.i+1;j<coords.length-1;j++){
     const b2=bearingDeg(coords[j],coords[j+1]); let turn=b2-cur; while(turn>180)turn-=360; while(turn<-180)turn+=360;
-    if(Math.abs(turn)>=32) return {dist:acc, text:(Math.abs(turn)>=115?(turn<0?'Sharp left':'Sharp right'):(turn<0?'Turn left':'Turn right'))};
+    if(Math.abs(turn)>=32) return {index:j, dist:acc, text:(Math.abs(turn)>=115?(turn<0?'Sharp left':'Sharp right'):(turn<0?'Turn left':'Turn right'))};
     acc+=haversine(coords[j][1],coords[j][0],coords[j+1][1],coords[j+1][0]); cur=b2;
   }
   return null;
@@ -1603,14 +1576,21 @@ function liveGuidance(){
   const proj=projectOnRoute([user.lng,user.lat], coords);
   if(proj.dist>45){ if(++offRouteCount>=3){ offRouteCount=0; navReroute(); } else setNavBanner('Off route','head back to the highlighted line'); return; }
   offRouteCount=0;
+  voiceSeen.delete('rerouting');
+  let reachedStop=false;
   const stop=routeStops[navStopIndex], stopNode=stop&&Router.nearestNode(stop.ll);
   if(stopNode && haversine(user.lat,user.lng,stopNode.co[1],stopNode.co[0])<30){
-    navStopIndex++; toast('Reached stop '+navStopIndex+' — '+stop.name);
+    reachedStop=true; navStopIndex++; toast('Reached stop '+navStopIndex+' — '+stop.name);
+    speakNav('Stop '+navStopIndex+' reached.','stop-'+navStopIndex,true);
   }
   const end=coords[coords.length-1], dEnd=haversine(user.lat,user.lng,end[1],end[0]);
-  if(dEnd<30 && navStopIndex>=routeStops.length){ stopNav(); setNavBanner('You’ve arrived 🎉',''); return; }
+  if(dEnd<30 && navStopIndex>=routeStops.length){ stopNav(); setNavBanner('You’ve arrived 🎉',''); speakNav('You have arrived at your destination.','arrived',true); return; }
   announceCrossing(proj);   // heads-up when a bridge/underpass is coming up ahead on this route
   const nt=nextTurn(coords, proj);
+  if(nt && nt.dist<=120 && !reachedStop){
+    const key='turn-'+nt.index, near=nt.dist<=15;
+    if(near || !voiceSeen.has(key+'-now')) speakNav(nt.text+(near?' now.':' in '+Math.max(20,Math.round(nt.dist/10)*10)+' metres.'),key+(near?'-now':'-soon'),near);
+  }
   if(nt && nt.dist<dEnd+50) setNavBanner(nt.text,'in '+Math.round(nt.dist)+' m');
   else setNavBanner('Continue',Math.round(dEnd)+' m to go');
 }
@@ -1618,11 +1598,13 @@ function navReroute(){
   if(!routeEnd || !user) return;
   const revision=routeRevision;
   toast('Off route — rerouting');
+  speakNav('Off route. Recalculating your route.','rerouting',true);
   ensureGraph().then(ok=>{ if(!ok || !navActive || revision!==routeRevision) return;
     const list=Router.routeThree([user.lng,user.lat], routeEnd,routeStops.slice(navStopIndex).map(s=>s.ll)); if(!list) return;
     for(const o of list){ let number=navStopIndex; for(const d of o.route.directions) if(d.text.startsWith('Arrive at stop ')) d.text='Arrive at stop '+(++number); }
     setPoint('start',[user.lng,user.lat]); setFromLabel('Current location'); routeOptions=list; renderRoutes(list);
     const o=list.find(x=>x.key===routeSel)||list[0]; routeSel=o.key; routeResult=o.route;
+    voiceSeen.clear(); voiceSeen.add('rerouting');
     refreshRouteSource(); renderDirs(routeResult.directions); updateRouteWx(); renderRouteCrossings(); updateRtControls(); setNavArrows(navStage===2);
     $('rtNotice').hidden=!routeResult.hasCarWay;
     if(!$('rtGooglePanel').hidden) renderGoogleExport();
@@ -1633,16 +1615,31 @@ const GO_HTML=$('rtGoBtn').innerHTML;
 function updateFabStack(){ const f=$('fabStack'); if(f) f.classList.toggle('riding', navActive); }
 function startNav(){
   if(!routeResult) return;
+  cancelNavVoice(); voiceSeen.clear(); speakNav('Navigation started.','started',true);
   navActive=true; offRouteCount=0; routeCross.forEach(c=>c.announced=false); updateFabStack(); updateCrossVisibility();   // GO always shows the crossings
   if(!headingMode) enterHeading(true);   // GO auto-activates facing-direction: compass follow + heading arrow
   closeMenu(); setDock(true);                                      // fold the planner so the map + turn banner lead
   $('rtGoBtn').textContent='End ride';
   setNavBanner('Starting…',''); toast('Navigation on — map faces your heading'); if(user) liveGuidance();
 }
-function stopNav(){ navActive=false; updateFabStack(); updateCrossVisibility(); if(headingMode) exitHeading(true); const b=$('rtGoBtn'); if(b) b.innerHTML=GO_HTML; const el=$('navBanner'); if(el) el.hidden=true; if(routeMode) setDock(false); }
+function stopNav(){ cancelNavVoice(); navActive=false; updateFabStack(); updateCrossVisibility(); if(headingMode) exitHeading(true); const b=$('rtGoBtn'); if(b) b.innerHTML=GO_HTML; const el=$('navBanner'); if(el) el.hidden=true; if(routeMode) setDock(false); }
 $('rtGoBtn').addEventListener('click', ()=> navActive?stopNav():startNav());
-// Shared offline search for endpoints and stops.
+// Local results work offline; the small online client loads only when needed.
 const KIND_LABEL={park:'Park', mrt:'MRT', lrt:'LRT', postcode:'Postcode'};
+let placeTimer=null, placeController=null, placeJob=0, activeSearchBox=null, placeLoading=null, searchPin=null, searchPopup=null;
+function loadPlaceSearch(){
+  if(globalThis.PlaceSearch) return Promise.resolve(PlaceSearch);
+  if(!placeLoading) placeLoading=new Promise((resolve,reject)=>{
+    const script=document.createElement('script'); script.src='place-search.js';
+    const fail=()=>{ clearTimeout(timer); script.remove(); placeLoading=null; reject(new Error('Search unavailable')); };
+    const timer=setTimeout(fail,8000);
+    script.onload=()=>{ clearTimeout(timer); resolve(PlaceSearch); };
+    script.onerror=fail;
+    document.head.appendChild(script);
+  });
+  return placeLoading;
+}
+function cancelPlaceSearch(){ clearTimeout(placeTimer); if(placeController) placeController.abort(); placeJob++; }
 function searchHits(raw){
   const pc=raw.replace(/\s+/g,'');
   if(/^\d{6}$/.test(pc)){                              // a Singapore postcode
@@ -1655,31 +1652,85 @@ function searchHits(raw){
   return {list: POI.filter(p=>p.name.toLowerCase().includes(q)).slice(0,7)
     .map(p=>({name:p.name, lng:p.lng, lat:p.lat, rk:'poi', rv:p.name, kind:p.kind||'park'}))};
 }
-function renderResults(box, res, raw){
+function renderResults(box, res, raw, message=''){
   if(res.list===null){ box.hidden=true; box.textContent=''; box._hits=null; return; }
+  const focused=box.contains(document.activeElement)?box._hits?.[+document.activeElement.dataset.i]:null;
   if(res.list.length){
     box._hits=res.list;
-    box.innerHTML=res.list.map((p,i)=>`<button class="rt-result" data-i="${i}"><span class="rk">${KIND_LABEL[p.kind]||'Place'}</span><span class="nm">${esc(p.name.replace(/^Postcode /,''))}</span></button>`).join('');
+    box.innerHTML=res.list.map((p,i)=>`<button class="rt-result" type="button" data-i="${i}"><span class="rk">${esc(KIND_LABEL[p.kind]||p.kind||'Place')}</span><span class="nm">${esc(p.name.replace(/^Postcode /,''))}${p.address?'<small>'+esc(p.address)+'</small>':''}</span></button>`).join('');
   } else {
     box._hits=[];
-    const msg = res.pc ? (res.loading?'Loading postcodes…':'No location for postcode '+esc(res.pc)+' — try a name or tap the map')
-                       : 'No park, MRT or postcode matches “'+esc(raw)+'”';
-    box.innerHTML=`<div class="rt-noresult">${msg}</div>`;
+    const msg=res.pc ? (res.loading?'Loading postcodes…':'No location for postcode '+esc(res.pc)) : 'No matching places for “'+esc(raw)+'”';
+    box.innerHTML=message?'':`<div class="rt-noresult">${msg}</div>`;
+  }
+  if(message){ const note=document.createElement('div'); note.className='rt-noresult'; note.textContent=message; box.appendChild(note); }
+  if(res.list.some(p=>p.rk==='photon')){
+    const credit=document.createElement('a'); credit.href='https://www.openstreetmap.org/copyright'; credit.textContent='© OpenStreetMap · Search by Photon'; credit.target='_blank'; credit.rel='noopener noreferrer'; credit.className='search-credit'; box.appendChild(credit);
   }
   box.hidden=false;
+  if(focused){
+    const i=res.list.findIndex(p=>p.rk===focused.rk && JSON.stringify(p.rv)===JSON.stringify(focused.rv));
+    if(i>=0) box.querySelector(`[data-i="${i}"]`).focus();
+  }
 }
 function runSearch(inputId, resultsId){
-  if(!$(inputId) || !$(resultsId)) return;
-  const raw=$(inputId).value.trim(), pc=raw.replace(/\s+/g,''), res=searchHits(raw);
-  renderResults($(resultsId), res, raw);
-  if(res.loading) loadPostcodes().then(()=>{ if($(inputId) && $(inputId).value.trim().replace(/\s+/g,'')===pc) runSearch(inputId,resultsId); });
+  const input=$(inputId), box=$(resultsId); if(!input || !box) return;
+  cancelPlaceSearch(); activeSearchBox=resultsId;
+  const raw=input.value.trim(), res=searchHits(raw), job=placeJob;
+  let onlineDone=false;
+  const current=()=>job===placeJob && $(resultsId)===box && input.value.trim()===raw;
+  const local=()=>searchHits(raw);
+  $('placeStatus').textContent=raw.length>=3?(navigator.onLine?'Searching Singapore places':'Offline — showing bundled places only.'):'';
+  renderResults(box,res,raw,raw.length>=3?(navigator.onLine?'Looking for more places…':'Offline — showing bundled places only.'):'');
+  if(res.loading) loadPostcodes().then(()=>{ if(current() && !onlineDone) renderResults(box,local(),raw); });
+  if(raw.length<3 || !navigator.onLine) return;
+  const controller=placeController=new AbortController();
+  placeTimer=setTimeout(async()=>{
+    try{
+      const client=await loadPlaceSearch(); if(!current()) return;
+      const online=await client.search(raw,controller.signal); if(!current()) return;
+      onlineDone=true;
+      const list=(local().list||[]).slice(0,3);
+      for(const p of online){
+        if(!list.some(h=>h.name.toLowerCase()===p.name.toLowerCase() && Math.abs(h.lng-p.lng)<0.0005 && Math.abs(h.lat-p.lat)<0.0005)) list.push(p);
+        if(list.length>=8) break;
+      }
+      renderResults(box,{list},raw,list.length?'':'No matching place found in Singapore.');
+      $('placeStatus').textContent=list.length+' places found';
+    } catch(error){
+      if(!current() || controller.signal.aborted) return;
+      const message=error.message.startsWith('Search is busy')?error.message:'Online search unavailable — showing bundled places only.';
+      renderResults(box,local(),raw,message); $('placeStatus').textContent=message;
+    }
+  },500);
+}
+function bindPlaceInput(inputId,resultsId){
+  const input=$(inputId), box=$(resultsId);
+  input.setAttribute('aria-controls',resultsId);
+  input.addEventListener('focus',()=>{
+    if(activeSearchBox && activeSearchBox!==resultsId) hideResults(activeSearchBox);
+  });
+  input.addEventListener('keydown',e=>{
+    const first=!box.hidden && box.querySelector('.rt-result');
+    if(first && !e.isComposing){
+      if(e.key==='ArrowDown'){ e.preventDefault(); first.focus(); }
+      if(e.key==='Enter'){ e.preventDefault(); first.click(); }
+    }
+    if(e.key==='Escape') hideResults(resultsId);
+  });
+  box.addEventListener('keydown',e=>{
+    const buttons=[...box.querySelectorAll('.rt-result')], i=buttons.indexOf(document.activeElement);
+    if(e.key==='Escape'){ hideResults(resultsId); input.focus(); }
+    if(['ArrowDown','ArrowUp'].includes(e.key) && buttons.length){ e.preventDefault(); buttons[(i+(e.key==='ArrowDown'?1:buttons.length-1))%buttons.length].focus(); }
+  });
 }
 function pickHit(resultsId, which, i){
   const p=($(resultsId)._hits||[])[i]; if(!p) return;
   if(which==='start') setStartFromSearch(p);
-  else routeToDestination([p.lng,p.lat], p.name, {rk:p.rk, rv:p.rv});
+  else routeToDestination([p.lng,p.lat], p.name, p);
 }
 for(const [id,results,which] of [['rtSearch','rtResults','end'],['rtFromSearch','rtFromResults','start']]){
+  bindPlaceInput(id,results);
   $(id).addEventListener('focus',()=>{ activeRouteStop=null; updateFieldStates(); });
   $(id).addEventListener('input',()=>{
     if(which==='start'){ routeStart=null; if(mkStart){ mkStart.remove(); mkStart=null; } }
@@ -1696,11 +1747,39 @@ $('rtChips').addEventListener('click', e=>{
 $('planRideBtn').addEventListener('click', enterRoute);            // the route planner now opens from the dock CTA
 $('recLink').addEventListener('click', ()=>{ if(!recording) startRec(); });  // free-ride recording, without planning a route
 $('routeClose').addEventListener('click', exitRoute);
-$('rtAddStopBtn').addEventListener('click',()=>{
-  if(routeStops.length>=8) return;
+function addRouteStop(p){
+  if(routeStops.length>=8){ toast('You can add up to 8 stops'); return; }
   const s={id:nextStopId++,ll:null,name:'',marker:null}; routeStops.push(s);
+  if(p){ setRouteStop(s,[p.lng,p.lat],p.name); return; }
   invalidateRoute(); renderStops(); $('rtStopInput'+s.id).focus();
+}
+$('rtAddStopBtn').addEventListener('click',()=>addRouteStop());
+bindPlaceInput('mapSearch','mapSearchResults');
+$('mapSearch').addEventListener('input',()=>{
+  if(searchPin) searchPin.remove(); if(searchPopup) searchPopup.remove();
+  runSearch('mapSearch','mapSearchResults');
 });
+$('mapSearchResults').addEventListener('click',e=>{
+  const b=e.target.closest('.rt-result'), p=b&&($('mapSearchResults')._hits||[])[+b.dataset.i]; if(!p) return;
+  hideResults('mapSearchResults'); $('mapSearch').value=p.name; $('mapSearch').blur();
+  if(searchPin) searchPin.remove(); if(searchPopup) searchPopup.remove();
+  const node=document.createElement('div'), name=document.createElement('b'), address=document.createElement('p');
+  name.textContent=p.name; address.textContent=p.address||'Singapore'; node.append(name,address);
+  for(const [text,stop] of [['Cycle here',false],['Add stop',true]]){
+    const button=document.createElement('button'); button.className='btn'; button.textContent=text;
+    button.addEventListener('click',()=>{
+      if(recording || navActive){ toast(recording?'Stop recording first':'End your ride first'); return; }
+      if(!routeMode) enterRoute();
+      if(stop) addRouteStop(p); else routeToDestination([p.lng,p.lat],p.name,p);
+      searchPopup.remove(); searchPin.remove();
+    }); node.appendChild(button);
+  }
+  const ll=[p.lng,p.lat]; searchPin=new maplibregl.Marker({color:'#3478C7'}).setLngLat(ll).addTo(map);
+  searchPin.getElement().setAttribute('role','img'); searchPin.getElement().setAttribute('aria-label','Search result: '+p.name);
+  searchPopup=new maplibregl.Popup({className:'pcn-popup',offset:30}).setLngLat(ll).setDOMContent(node).addTo(map);
+  map.flyTo({center:ll,zoom:15,padding:{top:170,bottom:180,left:0,right:0}});
+});
+document.addEventListener('click',e=>{ if(activeSearchBox && !e.target.closest('.rt-results,input')) hideResults(activeSearchBox); });
 function useCurrentAsStart(){
   if(!user) return;
   setPoint('start',[user.lng,user.lat]); setFromLabel('Current location'); hideResults('rtFromResults');
@@ -1708,8 +1787,6 @@ function useCurrentAsStart(){
   if(routeEnd) computeRoute(); else { renderChips(); updateRtControls(); }
 }
 $('rtLocBtn').addEventListener('click', ()=>{                    // ⌖ — use my location as the start
-  // First tap right after launch: no fix yet. Arm a one-shot so the start is set as soon as the
-  // fix lands (onPos), instead of silently needing a second tap.
   if(!user){ pendingStartLoc=true; geo.trigger(); toast('Getting your location…'); return; }
   useCurrentAsStart();
 });
@@ -1728,8 +1805,6 @@ $('rtSaveBtn').addEventListener('click', ()=>{
 });
 $('rtClrBtn').addEventListener('click', ()=>{ stopNav(); clearRoutePoints(); setFromLabel(''); $('rtSearch').value=''; routeResult=null; routeOptions=null; routeEndName=null; routeEndRef=null; refreshRouteSource(); hideOptions(); hideResults('rtFromResults'); hideResults('rtResults'); renderChips(); updateMapHint(); rtHint(''); updateFieldStates(); updateRtControls(); });
 
-// Google cannot import our line geometry. Include every stop and points about 750 m apart
-// on the selected line, split into sections with at most 3 waypoints for mobile browsers.
 function googleRouteSamples(result){
   const coords=result.coords, required=new Set((result.stops||[]).map(s=>s.coordIndex));
   const samples=[]; let distance=0, since=0;
@@ -1826,8 +1901,6 @@ function toast(msg){ toastEl.textContent=msg; toastEl.classList.add('show'); cle
 
 // ---------- analytics (GoatCounter events; no-ops offline or if blocked) ----------
 function ping(name){ try{ if(window.goatcounter && goatcounter.count) goatcounter.count({path:name, title:name, event:true}); }catch(e){} }
-// Shareable branded card: the route/ride shape + stats on a self-contained PNG (no basemap tiles,
-// so no attribution concern in the shared image). GPX stays for power users; this is for social.
 function drawRideCard(coords, meta){
   const S=1080, pad=96, cv=document.createElement('canvas'); cv.width=cv.height=S; const g=cv.getContext('2d');
   const dark=document.documentElement.getAttribute('data-theme')==='dark' || (!document.documentElement.getAttribute('data-theme') && matchMedia('(prefers-color-scheme: dark)').matches);
@@ -1897,9 +1970,6 @@ $('installBtn').addEventListener('click', async ()=>{
 });
 window.addEventListener('appinstalled', ()=>{ $('installBtn').hidden=true; closeModal(); toast('Installed — find “Cycling Buddy” on your home screen'); ping('install'); });
 
-// ---------- service worker + update prompt ----------
-// A new version precaches in the background then waits; we surface a tappable pill so the rider
-// updates when they choose (never mid-route), then reload once the new worker takes control.
 if('serviceWorker' in navigator){
   let userChoseUpdate = false;
   navigator.serviceWorker.addEventListener('controllerchange', ()=>{
@@ -1933,13 +2003,9 @@ updateCompassIcon();
 updateWxUI();            // show last snapshot instantly (if any)
 loadWeather();          // then refresh in the background when online
 loadEnv();              // live air temp / UV / PM2.5 for the weather row
-// Draggable dock. A pure tap toggles via a real click on the handle (not pointerup), so the dock
-// growing upward can't slide a button under the finger and steal a ghost-click. Drags rAF-coalesced.
 (function(){
   const dock=$('dock'), handle=$('dockHandle');
   let startY=0, base=0, cdy=0, dy=0, dragging=false, moved=false, raf=0;
-  // the drag lives entirely within [0 (expanded) … cdy (collapsed)]; clamping there keeps the sheet
-  // welded to the bottom edge so no gap ever opens beneath it.
   function draw(){ raf=0; dock.style.transform='translateY('+Math.max(0,Math.min(cdy, base+dy))+'px)'; }
   handle.addEventListener('pointerdown', e=>{
     if(e.pointerType==='mouse' && e.button!==0) return;

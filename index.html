@@ -128,6 +128,12 @@
     </div>
   </div>
 
+  <section class="map-search" aria-label="Find a place">
+    <input id="mapSearch" class="rt-input" type="search" autocomplete="off" placeholder="Search Singapore places or addresses" aria-label="Search Singapore places or addresses" aria-describedby="searchPrivacy">
+    <div id="mapSearchResults" class="rt-results" hidden></div>
+    <div id="searchPrivacy" class="search-credit">Online suggestions send typed searches to Photon · Local places work offline.</div>
+  </section>
+  <div id="placeStatus" class="sr-only" role="status" aria-live="polite"></div>
   <section class="legend" id="legend" aria-label="Map layers">
     <div class="lg-head" id="lgHead" role="button" tabindex="0" aria-expanded="true">
       <h2>Map layers</h2>
@@ -209,7 +215,7 @@
       <div class="rt-trip">
         <div class="rt-row rt-from" id="rtFromRow">
           <span class="rt-node rt-node-a" aria-hidden="true"></span>
-          <input id="rtFromSearch" class="rt-input" type="search" autocomplete="off" enterkeyhint="search" placeholder="Start" aria-label="Start point: search a park, MRT station or postcode, use your current location, or tap the map">
+          <input id="rtFromSearch" class="rt-input" type="search" autocomplete="off" enterkeyhint="search" placeholder="Start" aria-label="Start point: search a place, address, MRT station or postcode, use your current location, or tap the map" aria-describedby="searchPrivacy">
           <button id="rtLocBtn" class="rt-loc" type="button" aria-label="Use my current location as the start">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 21s-6-5.6-6-10a6 6 0 0 1 12 0c0 4.4-6 10-6 10z"/><circle cx="12" cy="11" r="2.3" fill="currentColor" stroke="none"/></svg>
           </button>
@@ -221,16 +227,17 @@
         <div id="rtStops" class="rt-stops"></div>
         <div class="rt-row rt-to" id="rtToRow">
           <span class="rt-node rt-node-b" aria-hidden="true"></span>
-          <input id="rtSearch" class="rt-input" type="search" autocomplete="off" enterkeyhint="search" placeholder="Destination" aria-label="Destination: search a park, MRT station or Singapore postcode, or tap the map">
+          <input id="rtSearch" class="rt-input" type="search" autocomplete="off" enterkeyhint="search" placeholder="Destination" aria-label="Destination: search a place, address, MRT station or Singapore postcode, or tap the map" aria-describedby="searchPrivacy">
         </div>
       </div>
       <button class="btn rt-add-stop" id="rtAddStopBtn" type="button">+ Add stop</button>
-      <div id="rtScope" class="rt-scope">Set each point: current location <svg class="rt-ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 21s-6-5.6-6-10a6 6 0 0 1 12 0c0 4.4-6 10-6 10z"/><circle cx="12" cy="11" r="2.3" fill="currentColor" stroke="none"/></svg> · tap the map · search parks, MRT &amp; postcodes</div>
+      <div id="rtScope" class="rt-scope">Current location · tap the map · search places, addresses, parks, MRT &amp; postcodes</div>
       <div id="rtMapHint" class="rt-maphint" hidden></div>
       <div id="rtChips" class="rt-chips" hidden></div>
       <div id="rtResults" class="rt-results" hidden></div>
       <div id="rtHint" class="rt-hint" hidden>Search, tap the map, or pick a saved place to set your destination.</div>
       <div id="rtOptions" hidden></div>
+      <button id="rtVoiceBtn" class="btn rt-add-stop" type="button" aria-pressed="false" title="Uses your device voice. Offline and screen-lock playback depend on your browser.">Voice guidance: Off</button>
       <div id="rtActionBar" class="rt-actionbar" hidden>
         <button class="btn primary rt-go" id="rtGoBtn">GO</button>
         <button class="btn" id="rtGoogleBtn" type="button" aria-expanded="false" aria-controls="rtGooglePanel">Google Maps ↗</button>
@@ -267,6 +274,7 @@
     <p>Everything for a Singapore ride on one map: the <b>7 Park Connector loops</b>, LTA's cycling paths, the Rail Corridor, every park &amp; nature reserve, and island-wide bike parking. Plan routes offline, check the rain &amp; air quality, find your nearest connector, and record your ride.</p>
     <p><b>What you can do</b></p>
     <ul>
+      <li><b>Find a place</b> — search Singapore addresses, roads, landmarks and businesses from the map or any route field. Online suggestions use Photon and OpenStreetMap; typed searches are sent to Photon. Bundled places still work offline.</li>
       <li><b>Plan a route offline</b> <span class="kbd">⦚</span> — choose a start &amp; destination, then use <b>+ Add stop</b> to visit up to 8 stops in order. Search or tap the map for each stop; use its arrows to reorder it. Turn-by-turn prefers park connectors and avoids expressways. You get a recommended route plus <b>Balanced</b> and <b>Fastest</b> options, and <b>bridges &amp; underpasses</b> appear as markers along the way. Use <b>Google Maps ↗</b> to explore route sections or Street View; Google may choose different paths. Opening a link shares its route points with Google.</li>
       <li><b>Check weather &amp; air quality</b> <span class="kbd">⛅</span> — a live 2-hour rain forecast, the current temperature, UV index and PM2.5 for where you are, and an island rain-zone map (the <b>cloud</b> button, top-right).</li>
       <li><b>Find your nearest connector &amp; rack</b> <span class="kbd">📍</span> — one tap shows your position, the closest park connector, and the nearest bike parking.</li>
@@ -289,7 +297,7 @@
       <details><summary>Do I need a helmet?</summary><p>Helmets are required by law when cycling on Singapore roads. The app prefers park connectors and avoids expressways, and shows a helmet reminder whenever a route has to use roads.</p></details>
     </div>
     <p><b>Data &amp; maps</b><br>Park connectors (primary): NParks <i>Park Connector Loop</i> (data.gov.sg) — <span id="sheetKm">—</span> km, 7 loops. Rail Corridor: the former KTM railway heritage trail — <span id="sheetRailKm">—</span> km (dashed line; some stretches closed for improvement works, reopening 2027). Cycling paths (secondary): LTA <i>Cycling Path Network</i> — <span id="sheetCpnKm">—</span> km. Parks &amp; nature reserves: NParks via data.gov.sg — <span id="sheetParks">—</span> green spaces, <span id="sheetParkKm2">—</span> km² (playgrounds, fitness corners and grass verges in that dataset are left off — they're not cycling destinations). Bike parking: LTA <i>Bicycle Rack</i> — <span id="sheetRacks">—</span> racks, <span id="sheetSpaces">—</span> spaces. Cycling diversions (red glow + ⚠️ marker): loop stretches affected by a current closure — <span id="sheetClosure">—</span>; tap for the official map and always follow on-site signage. Weather &amp; air quality: NEA <i>2-hour forecast</i>, <i>air temperature</i>, <i>UV index</i> and <i>PM2.5</i> via data.gov.sg (live, refreshed as you ride). Routing, Rail Corridor, postcode search &amp; basemap: © OpenStreetMap contributors (ODbL); basemap hosting by OpenFreeMap. Postcode search covers addresses OpenStreetMap knows (partial cover of the full registry); unknown postcodes fall back to a park search or a map tap.</p>
-    <p class="fine">Offline turn-by-turn prefers park connectors and avoids expressways. Your location stays on your device. Visits are counted anonymously — no cookies, no accounts, no personal data. Basemap tiles cache as you view them, so revisited areas work offline.</p>
+    <p class="fine">Offline turn-by-turn prefers park connectors and avoids expressways. Your location stays on your device. Online place search sends typed queries to Photon. Visits are counted anonymously — no cookies, no accounts, no personal data. Basemap tiles cache as you view them, so revisited areas work offline.</p>
     <p class="fine">Cycling Buddy SG <b>version 1.0</b> · Built by <a href="https://github.com/JiaenLin" target="_blank" rel="noopener">Lin Jiaen</a> · © 2026 Lin Jiaen · All rights reserved.<br>Enjoying the app? Share it with your kakis — tap the share button up top.</p>
   </div>
 

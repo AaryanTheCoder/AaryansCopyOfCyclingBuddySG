@@ -1,15 +1,5 @@
-/* © 2026 Lin Jiaen · All rights reserved
-   Cycling Buddy SG — offline bike router over an OpenStreetMap-derived graph.
-   Built at design time from OSM (ways share node ids at junctions, so it's properly
-   connected), degree-2 nodes contracted, and bundled as data/graph.json. Runs A* with a
-   cycling cost profile that prefers park connectors. Works in the browser (window.Router)
-   and Node (module.exports) for headless verification.
-
-   graph.json:
-     { nodes: [[lng,lat], ...],                          // junction/endpoint nodes
-       edges: [[a, b, cls, pcn, [ix,iy,ix,iy,...]], ...]} // a,b node ids; cls 0..9; pcn 0|1;
-                                                          // trailing interior shape points (5dp), may be []
-*/
+/* © 2026 Lin Jiaen · All rights reserved. Offline A* bicycle router.
+   Graph format: docs/architecture/APP_IMPLEMENTATION_NOTES.md */
 (function(global){
   'use strict';
   const D2R=Math.PI/180, R=6371000;
@@ -182,10 +172,7 @@
     const same=(a,b)=> !!a && !!b && Math.abs(a.meters-b.meters)<40 && Math.abs(a.cyclingPct-b.cyclingPct)<0.02;
     const out=[{key:'best',label:'Best coverage',route:best}];
     if(balanced && !same(balanced,best)) out.push({key:'balanced',label:'Balanced',route:balanced});
-    // "Fastest" trades protected paths for a shorter on-road line, so only surface it when it saves a
-    // meaningful distance over the all-paths recommendation — > max(200 m, 8%). A near-equal road route
-    // (e.g. a 1.4 km on-road line vs a 1.5 km all-paths one) is no real time win, so we don't tempt
-    // riders off the cycleway onto roads to shave seconds; Best coverage then stands on its own.
+    // Offer road shortcuts only when savings exceed the greater of 200 m and 8%.
     const fastSaving=best.meters-fastest.meters;
     if(fastSaving>Math.max(200,best.meters*0.08) && !same(fastest,best) && !out.some(o=>same(o.route,fastest)))
       out.push({key:'fastest',label:'Fastest',route:fastest});

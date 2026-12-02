@@ -38,6 +38,35 @@ or background location upload.
 
 ## Primary threats and controls
 
+### Optional spoken navigation (2026-12-02)
+
+Voice guidance is off by default and stores one local boolean preference, `cbsg.voice`. The browser's
+built-in speech engine reads generic turns, numbered stop arrivals, rerouting and final arrival;
+the app does not send coordinates or place names to a speech service. Installed English voices are
+preferred. The browser/operating system controls voice provisioning, network-backed voices and
+background playback. Speech is cancelled when muted, when navigation ends or when the page closes.
+Speech errors disable voice guidance while preserving visual navigation. No microphone access,
+new permission, third-party SDK or speech backend is added.
+
+### Singapore place search (2026-12-02)
+
+Online suggestions send typed queries to `photon.komoot.io` after a typing pause, with a Singapore
+country filter. GPS position, ride geometry, cookies and account credentials are excluded. Queries
+and results are cached only in memory (50 queries, five-minute expiry); the service worker bypasses
+the search host. Explicitly selected recent/saved places persist only the query and OSM object ID,
+not coordinates. Resolving an online saved place can send that saved query again.
+
+Remote text is escaped or assigned through `textContent`. Results must have finite point coordinates
+inside the Singapore bounds, Singapore country attribution and a valid OSM identifier. Superseded
+queries are cancelled; stale responses cannot change another field or recreate a removed stop.
+The public provider has no availability guarantee. Timeouts, offline use and rate limiting retain
+the bundled search, with visible status messages. No API key, new permission or runtime SDK is added.
+
+The online-only helper is a supplemental release asset and loads on demand. Rolling back the
+versioned application removes online lookup without migrating local park/postcode saved references.
+Browser tests mock remote data, exercise hostile text and stale responses, and verify all route
+fields; unit tests cover validation, cache expiry, throttling, cancellation and provider errors.
+
 | Threat | Impact | Existing control | Required delta for future platform work |
 |---|---|---|---|
 | Compromised commit or workflow | Malicious app/data release | PR-only main, required checks, no bypass, exact-SHA preview/production, pinned actions | Signed mobile artifacts, protected app-store credentials and two-person production approval |

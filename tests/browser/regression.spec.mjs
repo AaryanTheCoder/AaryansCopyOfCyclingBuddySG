@@ -1,5 +1,252 @@
 import { expect, test } from '@playwright/test';
-import { openArtifact, TEST_STYLE } from '../helpers/app-fixture.mjs';
+import { openArtifact, TEST_STYLE, placeFeature, mockSpeech } from '../helpers/app-fixture.mjs';
+
+async function voiceRoute(page) {
+  await page.locator('#planRideBtn').click();
+  await page.evaluate(() => {
+    startOrientation = () => {}; requestOrientation = () => Promise.resolve(false); geo.trigger = () => {};
+    routeResult = { coords: [[103.85, 1.30], [103.851, 1.30], [103.851, 1.302], [103.853, 1.302]], meters: 550, cyclingPct: 1 };
+    user = null; updateRtControls(); startNav();
+  });
+}
+
+test('voice guidance starts silent, remembers the choice and mutes immediately', async ({ page }) => {
+  await mockSpeech(page);
+  const errors = await openArtifact(page);
+  await voiceRoute(page);
+  expect(await page.evaluate(() => __speech.spoken)).toEqual([]);
+  await page.evaluate(() => setDock(false));
+  await expect(page.locator('#rtVoiceBtn')).toHaveText('Voice guidance: Off');
+  await page.locator('#rtVoiceBtn').click();
+  await expect(page.locator('#rtVoiceBtn')).toHaveAttribute('aria-pressed', 'true');
+  expect(await page.evaluate(() => __speech.spoken.at(-1))).toEqual({ text: 'Voice guidance on.', local: true });
+  await page.locator('#rtVoiceBtn').click();
+  expect(await page.evaluate(() => speechSynthesis.speaking)).toBe(false);
+  expect(await page.evaluate(() => lsGet('cbsg.voice'))).toBe(false);
+  await page.locator('#rtVoiceBtn').click();
+  await page.reload();
+  await page.locator('#planRideBtn').click();
+  await expect(page.locator('#rtVoiceBtn')).toHaveAttribute('aria-pressed', 'true');
+  expect(await page.evaluate(() => __speech.spoken)).toEqual([]);
+  expect(errors).toEqual([]);
+});
+
+test('voice guidance speaks turn cues once and stops when the ride ends', async ({ page }) => {
+  await mockSpeech(page);
+  const errors = await openArtifact(page);
+  await page.evaluate(() => lsSet('cbsg.voice', true));
+  await page.reload();
+  await voiceRoute(page);
+  await page.evaluate(() => {
+    __speech.finish();
+    user = { lng: 103.85, lat: 1.30, acc: 5 };
+    liveGuidance(); __speech.finish(); liveGuidance(); liveGuidance();
+  });
+  expect(await page.evaluate(() => __speech.spoken.filter(u => /Turn left in/.test(u.text)).length)).toBe(1);
+  await page.evaluate(() => {
+    user = { lng: 103.85091, lat: 1.30, acc: 5 };
+    liveGuidance(); __speech.finish(); liveGuidance();
+    user = { lng: 103.8505, lat: 1.30, acc: 5 }; liveGuidance();
+  });
+  expect(await page.evaluate(() => __speech.spoken.filter(u => u.text === 'Turn left now.').length)).toBe(1);
+  expect(await page.evaluate(() => __speech.spoken.filter(u => /Turn left in/.test(u.text)).length)).toBe(1);
+  await page.evaluate(() => stopNav());
+  expect(await page.evaluate(() => speechSynthesis.speaking)).toBe(false);
+  const count = await page.evaluate(() => __speech.spoken.length);
+  await page.evaluate(() => liveGuidance());
+  expect(await page.evaluate(() => __speech.spoken.length)).toBe(count);
+  expect(errors).toEqual([]);
+});
+
+test('voice guidance announces reached stops, rerouting and arrival', async ({ page }) => {
+  await mockSpeech(page);
+  const errors = await openArtifact(page);
+  await page.evaluate(() => lsSet('cbsg.voice', true));
+  await page.reload();
+  const stops = await planWithStops(page, 1);
+  await page.evaluate(() => {
+    const c = routeResult.stops[0].coord;
+    navActive = true; voiceSeen.clear();
+    user = { lng: c[0], lat: c[1], acc: 5 }; liveGuidance();
+  });
+  expect(await page.evaluate(() => __speech.spoken.at(-1).text)).toBe('Stop 1 reached.');
+  await page.evaluate(() => { __speech.finish(); liveGuidance(); });
+  expect(await page.evaluate(() => __speech.spoken.filter(u => u.text === 'Stop 1 reached.').length)).toBe(1);
+  await page.evaluate(() => {
+    user = { lng: 103.7859, lat: 1.4370, acc: 5 };
+    navReroute(); navReroute();
+  });
+  await expect.poll(() => page.evaluate(() => __speech.spoken.filter(u => /Recalculating/.test(u.text)).length)).toBe(1);
+  await page.evaluate(() => {
+    const c = routeResult.coords.at(-1);
+    user = { lng: c[0], lat: c[1], acc: 5 }; liveGuidance();
+  });
+  expect(await page.evaluate(() => navActive)).toBe(false);
+  expect(await page.evaluate(() => __speech.spoken.at(-1).text)).toBe('You have arrived at your destination.');
+  expect(stops).toHaveLength(1);
+  expect(errors).toEqual([]);
+});
+
+test('voice guidance handles unsupported devices and playback errors without breaking navigation', async ({ page, browser }) => {
+  await mockSpeech(page, true);
+  const errors = await openArtifact(page);
+  await voiceRoute(page);
+  await page.evaluate(() => setDock(false));
+  await expect(page.locator('#rtVoiceBtn')).toBeDisabled();
+  await expect(page.locator('#rtVoiceBtn')).toHaveText('Voice guidance unavailable');
+  expect(await page.evaluate(() => navActive)).toBe(true);
+  expect(errors).toEqual([]);
+  const context = await browser.newContext({ serviceWorkers: 'block' });
+  const failurePage = await context.newPage();
+  await mockSpeech(failurePage);
+  const failureErrors = await openArtifact(failurePage);
+  await failurePage.locator('#planRideBtn').click();
+  await failurePage.locator('#rtVoiceBtn').click();
+  await failurePage.evaluate(() => {
+    startOrientation = () => {}; requestOrientation = () => Promise.resolve(false); geo.trigger = () => {};
+    routeResult = { coords: [[103.85, 1.3], [103.86, 1.3]], meters: 1000, cyclingPct: 1 };
+    user = null; startNav();
+  });
+  await failurePage.evaluate(() => __speech.fail('not-allowed'));
+  await failurePage.evaluate(() => setDock(false));
+  await expect(failurePage.locator('#rtVoiceBtn')).toHaveAttribute('aria-pressed', 'false');
+  await expect(failurePage.locator('#toast')).toContainText('Voice unavailable');
+  expect(await failurePage.evaluate(() => navActive)).toBe(true);
+  expect(failureErrors).toEqual([]);
+  await context.close();
+});
+
+test('Singapore search finds a place on the map and uses its pin as a destination or stop', async ({ page }) => {
+  const errors = await openArtifact(page);
+  const requests = [];
+  await page.route('https://photon.komoot.io/**', route => {
+    requests.push(new URL(route.request().url()));
+    return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ features: [placeFeature('Neighbourhood bakery')] }) });
+  });
+  await page.locator('#mapSearch').fill('bakery');
+  const result = page.locator('#mapSearchResults .rt-result').filter({ hasText: 'Neighbourhood bakery' });
+  await expect(result).toContainText('10 Test Road 123456');
+  await expect(page.locator('#mapSearchResults')).toContainText('© OpenStreetMap');
+  await result.click();
+  await expect(page.locator('.maplibregl-popup')).toContainText('Neighbourhood bakery');
+  await page.getByRole('button', { name: 'Cycle here', exact: true }).click();
+  await expect(page.locator('#rtSearch')).toHaveValue('Neighbourhood bakery');
+  expect(await page.evaluate(() => routeEnd)).toEqual([103.8730, 1.4180]);
+  expect(await page.evaluate(() => routeStart)).toBeNull();
+  await page.locator('#mapSearch').fill('bakery again');
+  await result.click();
+  await page.locator('.maplibregl-popup').getByRole('button', { name: 'Add stop', exact: true }).click();
+  expect(await page.evaluate(() => routeStops.map(s => s.ll))).toEqual([[103.8730, 1.4180]]);
+  expect(await page.evaluate(() => routeEnd)).toEqual([103.8730, 1.4180]);
+  expect(requests.every(url => url.searchParams.get('countrycode') === 'SG' && !url.searchParams.has('lat') && !url.searchParams.has('lon'))).toBe(true);
+  expect(errors).toEqual([]);
+});
+
+test('Singapore search works in every route field and saves coordinate-free online references', async ({ page }) => {
+  const errors = await openArtifact(page);
+  const points = { Home: [103.7859, 1.4370], Bakery: [103.9040, 1.4043], Cafe: [103.8730, 1.4180] };
+  await page.route('https://photon.komoot.io/**', route => {
+    const q = new URL(route.request().url()).searchParams.get('q');
+    return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ features: [placeFeature(q, points[q], Object.keys(points).indexOf(q) + 10)] }) });
+  });
+  await page.locator('#planRideBtn').click();
+  for (const [input, results, name] of [['rtFromSearch', 'rtFromResults', 'Home'], ['rtSearch', 'rtResults', 'Bakery']]) {
+    await page.locator('#' + input).fill(name);
+    await page.locator('#' + results + ' .rt-result').filter({ hasText: name }).click();
+  }
+  await expect.poll(() => page.evaluate(() => Boolean(routeResult))).toBe(true);
+  await page.locator('#rtAddStopBtn').click();
+  await page.locator('#rtStops input').fill('Cafe');
+  await page.locator('#rtStops .rt-result').filter({ hasText: 'Cafe' }).click();
+  const snappedCafe = await page.evaluate(ll => Router.nearestNode(ll).co, points.Cafe);
+  await expect.poll(() => page.evaluate(() => routeResult?.stops.map(s => s.coord))).toEqual([snappedCafe]);
+  await page.locator('#rtMoreBtn').click();
+  await page.locator('#rtSaveBtn').click();
+  const saved = await page.evaluate(() => lsGet('cbsg.saved')[0]);
+  expect(saved).toEqual({ name: 'Bakery', rk: 'photon', rv: { query: 'Bakery', type: 'N', id: 11 } });
+  await page.reload();
+  await page.locator('#planRideBtn').click();
+  await page.locator('#rtChips .rt-chip').filter({ hasText: 'Bakery' }).click();
+  await expect.poll(() => page.evaluate(() => routeEnd)).toEqual(points.Bakery);
+  expect(errors).toEqual([]);
+});
+
+test('Singapore search ignores old queries and responses for removed stops', async ({ page }) => {
+  // Deliberately ignore AbortSignal to prove the UI also rejects late responses.
+  await page.addInitScript(() => {
+    const nativeFetch = window.fetch;
+    window.__pendingPlaces = [];
+    window.fetch = (url, options) => {
+      if (!String(url).startsWith('https://photon.komoot.io/')) return nativeFetch(url, options);
+      return new Promise(resolve => window.__pendingPlaces.push({ query: new URL(url).searchParams.get('q'), resolve }));
+    };
+  });
+  const errors = await openArtifact(page);
+  const seen = query => page.evaluate(q => window.__pendingPlaces.some(p => p.query === q), query);
+  const release = query => page.evaluate(({ query, feature }) => {
+    window.__pendingPlaces.find(p => p.query === query).resolve(new Response(JSON.stringify({ features: [feature] })));
+  }, { query, feature: placeFeature(query) });
+  await page.locator('#mapSearch').fill('Old cafe');
+  await expect.poll(() => seen('Old cafe')).toBe(true);
+  await page.locator('#mapSearch').fill('New cafe');
+  await expect.poll(() => seen('New cafe')).toBe(true);
+  await release('New cafe');
+  await expect(page.locator('#mapSearchResults .rt-result')).toContainText('New cafe');
+  await release('Old cafe');
+  await expect(page.locator('#mapSearchResults')).not.toContainText('Old cafe');
+  await page.locator('#planRideBtn').click();
+  await page.locator('#rtAddStopBtn').click();
+  await page.locator('#rtStops input').fill('Removed stop');
+  await expect.poll(() => seen('Removed stop')).toBe(true);
+  await page.getByRole('button', { name: 'Remove stop 1', exact: true }).click();
+  await release('Removed stop');
+  await expect(page.locator('#rtStops input')).toHaveCount(0);
+  expect(errors).toEqual([]);
+});
+
+test('Singapore search supports keyboard selection, Escape and safe result text', async ({ page }) => {
+  const errors = await openArtifact(page);
+  const malicious = '<img src=x onerror=alert(1)>';
+  await page.route('https://photon.komoot.io/**', route => route.fulfill({
+    status: 200, contentType: 'application/json', body: JSON.stringify({ features: [
+      placeFeature('First cafe'), placeFeature(malicious, undefined, 1002, { street: malicious, osm_value: malicious }),
+      placeFeature('Not Singapore', [101, 3], 1003, { countrycode: 'MY' }), placeFeature('Invalid', [null, 1.3], 1004)
+    ] })
+  }));
+  await page.locator('#mapSearch').fill('Cafe');
+  await expect(page.locator('#mapSearchResults .rt-result')).toHaveCount(2);
+  await page.locator('#mapSearch').press('ArrowDown');
+  await expect(page.locator('#mapSearchResults .rt-result').first()).toBeFocused();
+  await page.keyboard.press('ArrowDown');
+  await page.keyboard.press('Enter');
+  await expect(page.locator('.maplibregl-popup')).toContainText(malicious);
+  await expect(page.locator('#mapSearchResults img, .maplibregl-popup img')).toHaveCount(0);
+  await page.locator('#mapSearch').fill('Other cafe');
+  await expect(page.locator('#mapSearchResults .rt-result')).toHaveCount(2);
+  await page.locator('#mapSearch').press('ArrowDown');
+  await page.keyboard.press('Escape');
+  await expect(page.locator('#mapSearchResults')).toBeHidden();
+  await expect(page.locator('#mapSearch')).toBeFocused();
+  expect(errors).toEqual([]);
+});
+
+test('Singapore search keeps local results during rate limiting and offline use', async ({ page, context }) => {
+  await openArtifact(page);
+  let requests = 0;
+  await page.route('https://photon.komoot.io/**', route => { requests++; return route.fulfill({ status: 429, body: 'busy' }); });
+  await page.waitForFunction(() => POI.length > 50);
+  await page.locator('#mapSearch').fill('Bishan');
+  await expect(page.locator('#mapSearchResults')).toContainText('Search is busy');
+  await expect(page.locator('#mapSearchResults .rt-result').first()).toBeVisible();
+  await page.locator('#mapSearch').fill('Bishan park');
+  await expect(page.locator('#mapSearchResults')).toContainText('Search is busy');
+  expect(requests).toBe(1);
+  await context.setOffline(true);
+  await page.locator('#mapSearch').fill('Bishan');
+  await expect(page.locator('#mapSearchResults')).toContainText('Offline — showing bundled places only.');
+  await expect(page.locator('#mapSearchResults .rt-result').first()).toBeVisible();
+  expect(requests).toBe(1);
+});
 
 async function planWithStops(page, count = 2) {
   await page.getByRole('button', { name: 'Plan a ride', exact: true }).click();

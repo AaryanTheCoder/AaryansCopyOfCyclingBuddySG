@@ -13,7 +13,7 @@ script-src 'self';
 style-src 'self' 'unsafe-inline';
 img-src 'self' data: blob: https:;
 font-src 'self' data: https://tiles.openfreemap.org;
-connect-src 'self' https://tiles.openfreemap.org https://api-open.data.gov.sg
+connect-src 'self' https://tiles.openfreemap.org https://api-open.data.gov.sg https://photon.komoot.io
   https://cycling-buddy-sg.goatcounter.com;
 worker-src 'self' blob:;
 manifest-src 'self';

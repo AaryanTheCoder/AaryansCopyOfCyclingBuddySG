@@ -1,6 +1,7 @@
 {
   "schemaVersion": 1,
   "supplementalRuntimeAssets": [
+    "place-search.js",
     "data/graph.json",
     "data/postcodes.bin",
     "data/rideable.lines.geojson",
