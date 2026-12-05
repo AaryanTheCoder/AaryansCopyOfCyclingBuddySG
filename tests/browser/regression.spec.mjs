@@ -734,3 +734,119 @@ test('community feed renders approved items as text (never HTML) and records a p
   expect(voteBody).toContain('device');
   expect(errors).toEqual([]);
 });
+
+// ---------- multi-stop routing + Google Maps export ----------
+const STOP_A = [103.7859, 1.4370], STOP_B = [103.8730, 1.4180], STOP_C = [103.9040, 1.4043];
+async function planThreeStops(page) {
+  await page.getByRole('button', { name: 'Plan a ride' }).click();
+  await page.evaluate(([a, b]) => { handleRouteClick(a); handleRouteClick(b); }, [STOP_A, STOP_B]);
+  await expect.poll(() => page.evaluate(() => Boolean(routeResult))).toBe(true);
+  await page.getByRole('button', { name: '+ Add stop' }).click();      // the destination becomes stop 1
+  await page.evaluate(c => handleRouteClick(c), STOP_C);               // ...and a new destination is set
+  await expect.poll(() => page.evaluate(() => Boolean(routeResult && routeResult.legRoutes))).toBe(true);
+}
+
+test('adds stops: routes every leg, totals them by default, and lets each leg be viewed', async ({ page }) => {
+  const errors = await openArtifact(page);
+  await planThreeStops(page);
+  const s = await page.evaluate(() => ({
+    vias: routeVia.length, legs: routeResult.legRoutes.length, stopAt: routeResult.stopAt,
+    total: routeResult.meters, sum: routeResult.legRoutes.reduce((t, l) => t + l.meters, 0), n: routeResult.coords.length
+  }));
+  expect(s.vias).toBe(1);
+  expect(s.legs).toBe(2);
+  expect(s.stopAt).toHaveLength(3);
+  expect(s.stopAt[2]).toBe(s.n - 1);
+  expect(s.total).toBeCloseTo(s.sum, 3);
+  // default view = combined total + one row per leg
+  await expect(page.locator('#rtOptions .rt-metrics .big')).toBeVisible();
+  const rows = page.locator('#rtLegs .rt-alt');
+  await expect(rows).toHaveCount(3);
+  await expect(rows.first()).toContainText('All 3 stops');
+  await expect(rows.first()).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.locator('#rtDirs .rt-step').filter({ hasText: 'Arrive at' })).toHaveCount(2);
+  // view the second leg: only it is bright, directions are just its own, tapping it again goes back
+  await rows.nth(2).click();
+  expect(await page.evaluate(() => legSel)).toBe(1);
+  expect(await page.evaluate(() => map.querySourceFeatures('route').filter(f => f.properties.dim === 1).length)).toBeGreaterThan(0);
+  await expect(page.locator('#rtDirs .rt-step').last()).toContainText('Arrive at destination');
+  await rows.nth(2).click();
+  expect(await page.evaluate(() => legSel)).toBe(-1);
+  expect(await page.evaluate(() => map.querySourceFeatures('route').filter(f => f.properties.dim === 1).length)).toBe(0);
+  expect(errors).toEqual([]);
+});
+
+test('reorders stops by keyboard and by dragging, removes a stop, and clears everything', async ({ page }) => {
+  const errors = await openArtifact(page);
+  await planThreeStops(page);
+  const order = () => page.evaluate(() => stopsArr().map(x => x.ll[0].toFixed(4)));
+  expect(await order()).toEqual(['103.7859', '103.8730', '103.9040']);
+  // keyboard: the stop-1 grip moves down one place (past the destination)
+  const grip = page.locator('#rtVia .rt-grip');
+  await grip.focus();
+  await page.keyboard.press('ArrowDown');
+  await expect.poll(order).toEqual(['103.7859', '103.9040', '103.8730']);
+  await expect.poll(() => page.evaluate(() => routeResult && routeResult.legRoutes && routeResult.legRoutes.length)).toBe(2);
+  // drag: pull the destination row above the stop row
+  const to = await page.locator('#rtToRow .rt-grip').boundingBox(), via = await page.locator('#rtVia .rt-row').boundingBox();
+  await page.mouse.move(to.x + to.width / 2, to.y + to.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(to.x + to.width / 2, via.y + 4, { steps: 6 });
+  await page.mouse.up();
+  await expect.poll(order).toEqual(['103.7859', '103.8730', '103.9040']);
+  // remove the stop -> back to a plain two-stop route
+  await page.getByRole('button', { name: 'Remove stop 1' }).click();
+  await expect.poll(() => page.evaluate(() => routeVia.length === 0 && routeResult && !routeResult.legRoutes)).toBe(true);
+  await expect(page.locator('#rtLegs')).toBeHidden();
+  await expect(page.locator('#rtToRow .rt-grip')).toHaveCount(0);
+  await page.getByRole('button', { name: 'Clear route' }).click();
+  expect(await page.evaluate(() => routeVia.length)).toBe(0);
+  expect(errors).toEqual([]);
+});
+
+test('exports the planned route to Google Maps as a cycling directions link that keeps the stops', async ({ page, context }) => {
+  const errors = await openArtifact(page);
+  await planThreeStops(page);
+  await page.getByRole('button', { name: 'More route actions' }).click();
+  await expect(page.getByRole('menuitem', { name: 'Open in Google Maps' })).toBeVisible();
+  const url = await page.evaluate(() => gmapsURL());
+  const u = new URL(url), p = u.searchParams;
+  expect(u.origin + u.pathname).toBe('https://www.google.com/maps/dir/');
+  expect(p.get('api')).toBe('1');
+  expect(p.get('travelmode')).toBe('bicycling');
+  const pt = v => v.split(',').map(Number);
+  const info = await page.evaluate(() => ({ s: routeResult.coords[0], e: routeResult.coords.at(-1), mid: routeResult.coords[routeResult.stopAt[1]] }));
+  expect(pt(p.get('origin'))[1]).toBeCloseTo(info.s[0], 5);
+  expect(pt(p.get('destination'))[0]).toBeCloseTo(info.e[1], 5);
+  const wps = (p.get('waypoints') || '').split('|').filter(Boolean).map(pt);
+  expect(wps.length).toBeLessThanOrEqual(9);
+  expect(wps.some(w => Math.abs(w[0] - info.mid[1]) < 1e-5 && Math.abs(w[1] - info.mid[0]) < 1e-5)).toBe(true);   // the user's stop is a waypoint
+  expect(url.length).toBeLessThan(2048);
+  // clicking opens it in a new tab
+  await context.route('https://www.google.com/**', route => route.fulfill({ status: 200, contentType: 'text/html', body: 'stub' }));
+  const popup = context.waitForEvent('page');
+  await page.getByRole('menuitem', { name: 'Open in Google Maps' }).click();
+  const tab = await popup;
+  await tab.waitForURL(/google\.com\/maps\/dir/);
+  expect(tab.url()).toBe(url);
+  await tab.close();
+  expect(errors).toEqual([]);
+});
+
+test('GO on a multi-stop route tracks progress through the stops and only arrives at the end', async ({ page }) => {
+  const errors = await openArtifact(page);
+  await planThreeStops(page);
+  const r = await page.evaluate(async () => {
+    await ensureGraph(); setLocActive(true); startNav();
+    const at = i => { const c = routeResult.coords[i]; user = { lat: c[1], lng: c[0], speed: 5, heading: 90 }; liveGuidance(); return document.getElementById('navBanner').textContent; };
+    const mid = routeResult.stopAt[1];
+    const first = at(2), atStop = at(mid), last = routeResult.coords.length - 1;
+    const idxAtStop = navIdx;
+    const end = at(last);
+    return { first, idxAtStop, mid, end };
+  });
+  expect(r.first).not.toContain('arrived');
+  expect(Math.abs(r.idxAtStop - r.mid)).toBeLessThan(5);
+  expect(r.end).toContain('arrived');
+  expect(errors).toEqual([]);
+});

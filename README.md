@@ -27,6 +27,14 @@ tracking cookies.
   route plus **Balanced** and **Fastest** alternatives, colour-coded by segment, a **helmet notice**
   when a route uses roads, and **bridge/underpass markers** where the path crosses a canal or river
   or dips under a road.
+- **Multi-stop routes** — tap **+ Add stop** to chain stops between start and destination (up to 8). Drag the ⋮⋮ grips
+  (or focus one and press ↑/↓) to reorder, ✕ to remove. The router is unchanged: each pair of stops is routed on its
+  own and the legs are joined. The panel shows the combined distance and time; tap a leg row (or the leg on the map)
+  to zoom to it and see just its directions. GO follows the stops in order.
+- **Open in Google Maps** — ⋯ → *Open in Google Maps* builds a cycling-directions link (Maps URLs, no API key).
+  Google plans its own route, so the link pins yours: origin, destination, your stops and up to 9 waypoints in total,
+  with the spare ones placed where your route bends furthest from a straight line. Google's mobile *website* honours
+  only 3 waypoints; its app and desktop honour 9. Use **Download GPX** when you need the exact line.
 - **Weather & air quality** — live NEA 2-hour rain forecast (an island rain-zone map plus a heads-up
   along your route), and the current **temperature, UV index and PM2.5** for where you are.
 - **Record** — trace a ride with live distance/time/speed, export **GPX**.

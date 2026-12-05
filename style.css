@@ -465,3 +465,14 @@ body{
   .stat .v{font-size:16px}
 }
 @media (prefers-reduced-motion:reduce){*{transition-duration:.01ms !important;animation-duration:.01ms !important}}
+/* multi-stop planner */
+.rt-vias{display:contents}
+.rt-grip{appearance:none;-webkit-appearance:none;flex:0 0 auto;border:0;background:none;color:var(--ink-dim);font:700 14px/1 var(--ui);letter-spacing:-3px;width:28px;min-height:44px;margin:-10px 0 -10px -8px;cursor:grab;touch-action:none}
+.rt-row.drag{position:relative;z-index:3;box-shadow:var(--shadow)}
+.rt-row.drop{border-color:var(--accent)}
+.rt-node-v,.via-mk{display:grid;place-items:center;border-radius:50%;background:var(--accent-strong);color:var(--accent-ink);font:700 12px var(--ui)}
+.rt-node-v{width:20px;height:20px}
+.via-mk{width:26px;height:26px;border:2px solid #fff;box-shadow:var(--shadow);cursor:grab}
+.rt-via .rt-input,#rtLegs .rt-alt-label{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.rt-rm{appearance:none;-webkit-appearance:none;flex:0 0 auto;width:34px;height:34px;border:0;border-radius:9px;background:none;color:var(--ink-dim);font-size:15px;cursor:pointer}
+.rt-add{appearance:none;-webkit-appearance:none;align-self:flex-start;min-height:44px;background:none;border:0;color:var(--accent-text);font:700 13px var(--ui);cursor:pointer;padding:0 4px}

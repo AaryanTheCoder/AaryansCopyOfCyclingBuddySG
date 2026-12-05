@@ -24,6 +24,13 @@ test('initial responsive application and route state meet automated WCAG 2.2 AA 
   });
   await expect(page.locator('#rtDirs')).toBeVisible();
   await expectNoViolations(page, 'route directions');
+
+  // multi-stop state: stop rows, reorder grips, leg list and stop markers
+  await page.getByRole('button', { name: '+ Add stop' }).click();
+  await page.evaluate(() => handleRouteClick([103.8730, 1.4180]));
+  await expect(page.locator('#rtLegs')).toBeVisible();
+  await page.locator('#rtLegs .rt-alt').nth(1).click();
+  await expectNoViolations(page, 'multi-stop route');
 });
 
 test('modal focus is contained, closed dialogs are inert, and focus returns to the opener', async ({ page }) => {
